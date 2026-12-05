@@ -22,12 +22,21 @@ var last_weather := ""
 var last_minute := -1
 var rain_time := 0.0
 var graph := RouteGraph.new(107)
+var endless := false
+var stream_x := 0.0
+func configure(seed_value: int, unbounded: bool) -> void:
+	if endless!=unbounded and world_seed==seed_value:
+		graph = RouteGraph.new(seed_value,1,unbounded)
+		last_route = -2147483648
+	endless = unbounded
+	world_seed = seed_value
+
 var world_seed := 107:
 	set(value):
 		if value == world_seed:
 			return
 		world_seed = value
-		graph = RouteGraph.new(value)
+		graph = RouteGraph.new(value,1,endless)
 		last_route = -2147483648
 var camp: Node3D
 var camp_distance := -1.0
@@ -103,20 +112,28 @@ func camp_road_x(meters: float) -> float:
 	return graph.center_x(meters,"camp")
 
 func camp_position() -> Vector3:
-	return Vector3(graph.camp_offset + 6.0,0,-RouteGraph.CAMP)
+	return graph.stops[camp_id()]
 
-func drivable_x(x: float, meters: float) -> float:
-	var a := graph.center_x(meters,"main")
-	var b := camp_road_x(meters)
-	var on_main := clampf(x,a-4.3,a+4.3)
-	var on_branch := clampf(x,b-3.3,b+3.3)
-	return on_main if absf(x-on_main) <= absf(x-on_branch) else on_branch
+func stop_at(point: Vector3, edge_id: String) -> String:
+	for id: String in graph.edge_stops.get(edge_id,[]):
+		var radius := 22.0 if id == camp_id() else 12.0
+		if point.distance_to(graph.stops[id]) <= radius:
+			return id
+	return ""
 
-func update_world(distance: float, route: int, hour: float) -> void:
+# Reserve the full lateral sweep of the ridge and its turnouts for driving.
+const DRIVE_HALF_WIDTH := 290.0
+const MAX_HILL_RADIUS := 59.0
+
+func update_world(distance: float, route: int, hour: float, car_x := 0.0) -> void:
 	var index := floori(distance / CHUNK)
-	if index != last_index or route != last_route:
+	var band := snappedf(car_x,1000)
+	if index != last_index or route != last_route or band!=stream_x:
+		var moved_sideways := band!=stream_x
+		stream_x = band
+		graph.ensure_area(Vector3(car_x,0,-distance),1000)
 		for old: int in chunks.keys():
-			if route != last_route or old < index - BEHIND or old > index + AHEAD:
+			if moved_sideways or route != last_route or old < index - BEHIND or old > index + AHEAD:
 				chunks[old].free()
 				chunks.erase(old)
 		for next in range(index - BEHIND, index + AHEAD + 1):
@@ -125,13 +142,14 @@ func update_world(distance: float, route: int, hour: float) -> void:
 		last_index = index
 		last_route = route
 		_sync_camp()
-	var weather := weather_name(distance, route)
+	var weather := weather_name(Vector2(car_x,distance).length(), route)
 	var minute := floori(fposmod(hour, 24.0) * 60.0)
 	if minute != last_minute or weather != last_weather:
 		_light(hour, weather)
 		last_minute = minute
 		last_weather = weather
 	rain.position.z = -distance
+	rain.position.x = car_x
 
 func _light(hour: float, weather: String) -> void:
 	var altitude := sin((hour - 6.0) * TAU / 24.0)
@@ -169,35 +187,58 @@ func _batch(mesh: Mesh, entries: Array) -> MultiMesh:
 
 func _make_chunk(index: int, route: int) -> Node3D:
 	var node := Node3D.new()
-	node.position.z = -index * float(CHUNK)
+	node.position = graph.highway_node(index)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(Vector3i(index, route, world_seed))
-	var biome := biome_id(index * CHUNK, route)
+	var biome := biome_id(Vector2(stream_x,index*CHUNK).length(), route)
 	var turf := Color(GROUND[biome])
 	var leaves := Color(FOLIAGE[biome])
 	var batches := [[], [], []]
-	_put(batches, 0, Vector3(0,-0.55,-62.5), Vector3(380,1,125), turf)
-	_road(batches,index,"main",biome in ASPHALT)
-	if index in [0,1]:
-		_road(batches,index,"camp",false)
-	if index == 0:
-		_fork_sign(node,batches)
-		_story_camp(node,batches,rng)
+	if absf(stream_x)<6500: graph.strip_width(index)
+	var corridor := 1350.0
+	var local_x := stream_x-node.position.x
+	_put(batches, 0, Vector3(local_x,-0.55,-62.5), Vector3(2*corridor+320,1,125), turf)
+	# Every road crossing this strip lies within the navigable terrain corridor.
+	var edges := graph.strip_edges(index,corridor,stream_x)
+	var junctions := {}
+	for id: String in edges:
+		_road(batches,index,id,biome in ASPHALT and graph.edge_name(id) == "Трасса")
+		for junction: String in graph.endpoints[id]:
+			var center: Vector3 = graph.nodes[junction]
+			if graph.adjacency[junction].size() >= 3 and floori(-center.z/CHUNK) == index:
+				junctions[junction] = true
+		for stop: String in graph.edge_stops.get(id,[]):
+			var point: Vector3 = graph.stops[stop]
+			if floori(-point.z/CHUNK) != index: continue
+			if stop == camp_id(): _story_camp(node,batches,rng)
+			elif stop.begins_with("event:"): _encounter(node,batches,stop,point-node.position,rng)
+			else: _shelter(node,batches,stop,point-node.position)
+	for junction: String in junctions:
+		_fork_signs(node,batches,junction)
 	if biome == 9 or biome == 4:
 		_put(batches,0,Vector3(-60,-0.05,-62.5),Vector3(85,0.08,125),Color("739b9d"))
 	for i in 7:
 		var side := 1 if i % 2 == 0 else -1
 		var height := rng.randf_range(24,62) if biome == 5 else rng.randf_range(10,38)
-		_put(batches,2,Vector3(side*rng.randf_range(85,165),-4,-rng.randf_range(0,125)),Vector3(rng.randf_range(65,118),height,96),turf.darkened(rng.randf_range(0.04,0.22)),rng.randf_range(0,TAU))
+		_put(batches,2,Vector3(local_x+side*(corridor + MAX_HILL_RADIUS + rng.randf_range(3,60)),-4,-rng.randf_range(0,125)),Vector3(rng.randf_range(65,118),height,96),turf.darkened(rng.randf_range(0.04,0.22)),rng.randf_range(0,TAU))
 	var density := 85 if biome in [1,2] else 30
 	for i in density:
 		var side := 1 if rng.randi() % 2 == 0 else -1
-		var x := side*rng.randf_range(8,78)
+		var x := local_x+side*rng.randf_range(8,78)
 		var z := -rng.randf_range(0.0,125.0)
 		if (x > 0 and x < 30 and (z > -18 or z < -107)) or (biome in [4,9] and x < -18):
 			continue
 		var meters := index * CHUNK - z
 		if meters >= RouteGraph.FORK-6 and meters <= RouteGraph.JOIN+6 and x > -10 and x < graph.camp_offset+17:
+			continue
+		var on_road := false
+		var prop := Vector3(node.position.x+x,0,-meters)
+		for id: String in graph.local_edges(prop,12,false):
+			var curve: Curve3D = graph.curves[id]
+			if prop.distance_to(curve.get_closest_point(prop)) < 12.0:
+				on_road = true
+				break
+		if on_road:
 			continue
 		var h := rng.randf_range(2.7,9.0)
 		var col := leaves.lightened(rng.randf_range(0.0,0.18))
@@ -212,13 +253,14 @@ func _make_chunk(index: int, route: int) -> Node3D:
 			_put(batches,2,Vector3(x,0.24,z),Vector3(h*0.42,h*0.21,h*0.38),col if i%2 else turf.darkened(0.14),h)
 	for i in 3:
 		var z := float(-13 - i * 41)
-		_put(batches,0,Vector3(-6.4,0.53,z),Vector3(0.18,1.06,0.18),Color("e3dbc4"))
-		_put(batches,0,Vector3(-6.4,0.86,z+0.094),Vector3(0.14,0.15,0.014),Color("ce8358"))
-	if index >= 0 and index % 2 == 0:
+		var x := graph.center_x(index*CHUNK-z,"trunk/%d" % index)-node.position.x-6.4
+		_put(batches,0,Vector3(x,0.53,z),Vector3(0.18,1.06,0.18),Color("e3dbc4"))
+		_put(batches,0,Vector3(x,0.86,z+0.094),Vector3(0.14,0.15,0.014),Color("ce8358"))
+	if index >= 0 and index % 2 == 0 and absf(local_x)<corridor:
 		var kind := poi_kind(floori(index / 2.0), route)
 		_landmark(batches, kind)
 		_traveler(batches, Vector3(8.7,0,3.8), rng)
-		_block(node, Vector3(8.7,0.87,3.8), Vector3(0.65,1.74,0.65))
+		_block(node, Vector3(8.7,0.87,3.8), Vector3(0.65,1.74,0.65),"traveler")
 		if kind == "Лагерь":
 			for tx in [12,17]:
 				_block(node,Vector3(tx,0.95,-2),Vector3(2.4,1.9,2.4))
@@ -240,46 +282,135 @@ func _make_chunk(index: int, route: int) -> Node3D:
 	add_child(node)
 	return node
 
-func _road(b: Array, index: int, id: String, paved: bool) -> void:
-	var start := float(index * CHUNK)
-	var end := start + CHUNK
-	if end < RouteGraph.FORK or start > RouteGraph.JOIN:
-		var mid := Vector3(0,-0.046,-CHUNK/2.0)
-		_put(b,0,mid-Vector3.UP*0.08,Vector3(12,0.2,CHUNK),Color("ad9f83"))
-		_put(b,0,mid,Vector3(8.7,0.09,CHUNK),Color("565856") if paved else Color("ad8d65"))
-		if paved:
-			for i in 10:
-				_put(b,0,Vector3(0,0.003,-6.25-i*12.5),Vector3(0.13,0.01,4),Color("e5cf93"))
-		return
-	var from := maxf(start,RouteGraph.FORK) if id == "camp" else start
-	if id == "camp":
-		end = minf(end,RouteGraph.JOIN)
-	var width := 6.8 if id == "camp" else 8.7
-	var surface := Color("565856") if paved else Color("ad8d65")
-	var y := 0.002 if id == "camp" else 0.012
-	while from < end:
-		var to := minf(from+2.5,end)
-		var a := Vector3(graph.center_x(from,id),y,start-from)
-		var c := Vector3(graph.center_x(to,id),y,start-to)
-		var mid := (a+c)*0.5
-		var heading := atan2(a.x-c.x,a.z-c.z)
-		var length := a.distance_to(c)
-		_put(b,0,mid-Vector3.UP*0.02,Vector3(width+1.5,0.03,length+0.3),Color("ad9f83"),heading)
-		_put(b,0,mid,Vector3(width,0.015,length+0.22),surface,heading)
-		if paved and posmod(roundi(from/2.5),5) in [0,1]:
-			_put(b,0,mid+Vector3.UP*0.012,Vector3(0.13,0.012,length),Color("e5cf93"),heading)
-		from = to
+func _road_width(id: String) -> float:
+	return 8.7 if graph.edge_name(id) == "Трасса" else 6.8
 
-func _fork_sign(node: Node3D, b: Array) -> void:
-	var p := Vector3(5.8,2.1,-33)
-	_put(b,0,p-Vector3.UP,Vector3(0.18,2.4,0.2),Color("846646"))
-	_put(b,0,p,Vector3(4.7,1.35,0.14),Color("315e56"))
+func _road(b: Array, index: int, id: String, paved: bool) -> void:
+	var curve: Curve3D = graph.curves[id]
+	var length := curve.get_baked_length()
+	var steps := ceili(length/4.0)
+	var width := _road_width(id)
+	var surface := Color("565856") if paved else Color("ad8d65")
+	var origin := graph.highway_node(index)
+	for i in steps:
+		var a := curve.sample_baked(i*length/steps)
+		var c := curve.sample_baked((i+1)*length/steps)
+		var mid := (a+c)*0.5
+		if floori(-mid.z/CHUNK) != index: continue
+		mid -= origin
+		mid.y = 0.012 if width > 8 else 0.003
+		var heading := atan2(a.x-c.x,a.z-c.z)
+		var span := a.distance_to(c)
+		_put(b,0,mid-Vector3.UP*0.02,Vector3(width+1.5,0.03,span+0.3),Color("ad9f83"),heading)
+		_put(b,0,mid,Vector3(width,0.015,span+0.22),surface,heading)
+		if paved and i%3 == 1:
+			_put(b,0,mid+Vector3.UP*0.012,Vector3(0.13,0.012,span),Color("e5cf93"),heading)
+
+func _outward(junction: String,id: String,meters: float) -> Vector3:
+	var curve: Curve3D = graph.curves[id]
+	var arc := meters if graph.endpoints[id][0] == junction else curve.get_baked_length()-meters
+	return curve.sample_baked(arc)
+
+func _fork_signs(node: Node3D,b: Array,junction: String) -> void:
+	var center: Vector3 = graph.nodes[junction]
+	# One board where the outward route splits. A downstream merge needs none.
+	var approach := ""
+	var exits := 0
+	for edge: String in graph.adjacency[junction]:
+		if graph.endpoints[edge][0] == junction:
+			exits += 1
+		else:
+			approach = edge
+	if exits < 2 or approach.is_empty(): return
+	var anchor := Vector3.INF
+	var forward := Vector3.ZERO
+	for meters: int in [20,30,40]:
+		var shoulder := _outward(junction,approach,meters)
+		forward = (_outward(junction,approach,meters-1)-shoulder).normalized()
+		for side: int in [1,-1]:
+			var point := shoulder + forward.cross(Vector3.UP)*8.5*side
+			var clear := true
+			for road: String in graph.local_edges(point,12,false):
+				var curve: Curve3D = graph.curves[road]
+				# Half the board (2.35 m), the gravel shoulder and a margin.
+				if point.distance_to(curve.get_closest_point(point)) < _road_width(road)*0.5+3.6:
+					clear = false
+					break
+			if clear:
+				anchor = point
+				break
+		if anchor.is_finite(): break
+	if not anchor.is_finite(): return
+	var right := forward.cross(Vector3.UP)
+	var p := anchor + Vector3.UP*2.35 - node.position
+	var yaw := atan2(-forward.x,-forward.z)
+	var lines := PackedStringArray()
+	for exit_id: String in graph.adjacency[junction]:
+		if exit_id == approach: continue
+		var out := (_outward(junction,exit_id,15)-center).normalized()
+		var turn := rad_to_deg(atan2(right.dot(out),forward.dot(out)))
+		var arrow := "↑"
+		if absf(turn) >= 60: arrow = "→" if turn>0 else "←"
+		elif absf(turn) >= 14: arrow = "↗" if turn>0 else "↖"
+		lines.append(arrow+"  "+graph.edge_name(exit_id))
+	_put(b,0,p-Vector3.UP*1.05,Vector3(0.16,2.5,0.2),Color("846646"),yaw)
+	_put(b,0,p,Vector3(4.7,1.35,0.14),Color("315e56"),yaw)
 	var label := Label3D.new()
-	label.position = p + Vector3(0,0,0.09)
-	label.text = "ТРАССА  ↑\nЛАГЕРЬ  ↗"
-	label.font_size = 56
-	label.pixel_size = 0.008
+	label.double_sided = false
+	label.position = p-forward*0.09
+	label.rotation.y = yaw
+	label.text = "\n".join(lines)
+	label.font_size = 46
+	label.pixel_size = 0.007
 	label.outline_size = 0
+	node.add_child(label)
+
+func _encounter(node: Node3D,b: Array,id: String,p: Vector3,rng: RandomNumberGenerator) -> void:
+	match id.get_slice(":",1):
+		"crossing":
+			_animal(b,p,1)
+			_animal(b,p+Vector3(1.7,0,1.4),1)
+		"barter":
+			_traveler(b,p,rng)
+			_put(b,1,p+Vector3(1.4,0.45,0),Vector3(0.7,0.9,0.7),Color("e68847"))
+		"breakdown":
+			_traveler(b,p,rng)
+			var chassis := p+Vector3(2.4,0.65,0)
+			_put(b,0,chassis,Vector3(1.7,0.65,3.8),Color("9b7557"))
+			_put(b,0,chassis+Vector3.UP*0.62,Vector3(1.5,0.8,1.8),Color("687a77"))
+			for x in [-0.85,0.85]:
+				for z in [-1.15,1.15]:
+					_put(b,2,chassis+Vector3(x,-0.28,z),Vector3(0.35,0.68,0.68),Color("343937"))
+	var target := _block(node,p+Vector3.UP*0.9,Vector3(0.8,1.8,0.8),"encounter")
+	target.set_meta("stop_id",id)
+
+func _shelter(node: Node3D,b: Array,id: String,p: Vector3) -> void:
+	# Leave the turning circle open. A roofed logbook cabinet sits on its rim.
+	_put(b,0,p-Vector3.UP*0.025,Vector3(15,0.07,15),Color("b19e7f"))
+	var out := Vector3.RIGHT*signf(p.x)
+	if id.begins_with("lookout:"):
+		var mast := p+out*3.2+Vector3.BACK*2
+		_put(b,0,mast+Vector3.UP*3.3,Vector3(0.18,6.6,0.18),Color("8b938b"))
+		for i in 4:
+			var ring := 0.84-0.13*i
+			var color := Color("bd553b") if i%2 == 0 else Color("f6dcad")
+			_put(b,2,mast+out*(0.25+i*0.41)+Vector3.UP*(6.4-0.11*i),Vector3(0.72,ring,ring),color)
+	else:
+		var hut := p+out*5.2
+		_put(b,0,hut+Vector3.UP*1.35,Vector3(3.8,2.7,4.4),Color("87644c"))
+		_put(b,0,hut+Vector3.UP*2.85,Vector3(4.5,0.35,5),Color("576967"))
+		_put(b,0,hut-out*1.92+Vector3.UP*1.45,Vector3(0.06,0.88,1.3),Color("d9b06f"))
+		_block(node,hut+Vector3.UP*1.35,Vector3(3.8,2.7,4.4))
+	_put(b,0,p+Vector3.UP*0.82,Vector3(0.28,1.64,0.30),Color("785b46"))
+	_put(b,0,p+Vector3.UP*1.35,Vector3(1.35,0.72,0.7),Color("496e6c"))
+	_put(b,0,p+Vector3.UP*1.78,Vector3(1.62,0.15,0.94),Color("a96e49"))
+	var body := _block(node,p+Vector3.UP*1.25,Vector3(1.45,1.1,0.83),"visit_stop")
+	body.set_meta("stop_id",id)
+	var label := Label3D.new()
+	label.position = p+Vector3.UP*2.1
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.text = graph.stop_name(id)
+	label.pixel_size = 0.006
 	node.add_child(label)
 
 func _story_camp(node: Node3D,b: Array,rng: RandomNumberGenerator) -> void:
@@ -306,7 +437,7 @@ func _display(node: Node3D, batches: Array) -> void:
 		inst.multimesh = _batch(shapes[i], batches[i])
 		node.add_child(inst)
 
-func _block(parent: Node3D, point: Vector3, size: Vector3, action := "") -> void:
+func _block(parent: Node3D, point: Vector3, size: Vector3, action := "") -> StaticBody3D:
 	var body := StaticBody3D.new()
 	body.set_meta("interaction", action)
 	if not action.is_empty():
@@ -320,6 +451,7 @@ func _block(parent: Node3D, point: Vector3, size: Vector3, action := "") -> void
 	body.position = point
 	body.add_child(collider)
 	parent.add_child(body)
+	return body
 
 func _traveler(b: Array, p: Vector3, rng: RandomNumberGenerator) -> void:
 	var coat: Color = [Color("c27e53"), Color("528486"), Color("9b7058"), Color("728459")][rng.randi_range(0,3)]
@@ -379,7 +511,7 @@ func _sync_camp() -> void:
 	if camp:
 		return
 	camp = Node3D.new()
-	camp.position = Vector3(-10,0,-camp_distance)
+	camp.position = Vector3(graph.center_x(camp_distance,graph.legacy_edge(Vector3(0,0,-camp_distance),"main"))-10,0,-camp_distance)
 	var b := [[],[],[]]
 	var wood := Color("987451")
 	_put(b,0,Vector3(-1,0.35,1.35),Vector3(2.4,0.31,0.5),wood)

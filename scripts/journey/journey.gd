@@ -29,7 +29,11 @@ const ACTIVITY_FIELDS := ["events_done", "gathered", "fishing_spot", "hydration"
 const SAVE_FIELDS := ["endless", "distance", "route", "hour", "fuel", "oil", "tires", "dirt", "energy", "food", "water", "scrap", "parts", "meals", "coins", "tokens", "reputation", "paint_index", "camp_distance", "camp_route", "workshop", "garden", "harvest_at", "elapsed", "pet", "pet_energy", "music", "records", "badges", "discoveries", "photos", "chapter", "destination", "arrived", "route_choices", "save_version"]
 const PERSIST_PATH := "user://roadward_journey.json"
 
-const ROUTE_FIELDS := ["route_seed", "segment_id", "car_x", "car_heading", "camp_stories"]
+const ROUTE_FIELDS := ["route_seed", "segment_id", "car_x", "car_heading", "camp_stories", "route_pose", "stop_visits", "signed_stop_id", "odometer"]
+var route_pose: Dictionary = {}
+var stop_visits: Dictionary = {}
+var signed_stop_id := ""
+var odometer := 0.0
 var route_seed := 107
 var segment_id := "main"
 var current_stop_id := ""
@@ -171,18 +175,34 @@ func new_game(is_endless: bool) -> void:
 func stop_number() -> int:
 	return roundi(distance / STOP)
 
+func record_stop_visit(id: String) -> int:
+	if id.is_empty():
+		return 0
+	if signed_stop_id != id:
+		stop_visits[id] = int(stop_visits.get(id, 0)) + 1
+		signed_stop_id = id
+	return int(stop_visits[id])
+
+func _on_highway() -> bool:
+	var edge := str(route_pose.get("edge_id", "main"))
+	return edge in ["approach", "main"] or edge.begins_with("trunk/")
+
 func at_stop() -> bool:
-	return absf(distance - stop_number() * STOP) <= NEAR
+	return _on_highway() and absf(distance - stop_number() * STOP) <= NEAR
 
 func _at_camp() -> bool:
-	return route == camp_route and absf(distance - camp_distance) <= NEAR
+	return _on_highway() and route == camp_route and absf(distance - camp_distance) <= NEAR
 
 func _stop_key() -> String:
+	if current_stop_id.begins_with("event:"): return current_stop_id
 	return "%d/%d" % [route, stop_number()]
 
 func _advance_clock(hours: float) -> void:
 	elapsed += hours
 	hour = fposmod(hour + hours, 24.0)
+
+func remaining_range() -> float:
+	return fuel / (FUEL_RATE * (1.18 if oil < 25.0 else 1.0))
 
 func travel(meters: float, path_length: float = -1.0) -> float:
 	last_path_length = 0.0
@@ -194,6 +214,7 @@ func travel(meters: float, path_length: float = -1.0) -> float:
 	if path_length < 0 and meters < 0:
 		length = minf(length,distance)
 	last_path_length = length
+	odometer += length
 	var moved := maxf(-distance, meters * length / requested)
 	distance += moved
 	if not fishing_spot.is_empty() and (not at_stop() or fishing_spot != _stop_key()):
@@ -213,6 +234,8 @@ func speed_factor() -> float:
 	return cautious * (0.66 if tires < 25.0 else 1.0) * (0.85 if energy < 15.0 or hydration < 15.0 else 1.0)
 
 func event_kind() -> String:
+	if current_stop_id.begins_with("event:"):
+		return "" if events_done.has(current_stop_id) else current_stop_id.get_slice(":",1)
 	var stop := stop_number()
 	if not at_stop() or stop == 0 or events_done.has(_stop_key()):
 		return ""
@@ -238,7 +261,7 @@ func event_hint() -> String:
 func _fish_bites_deep() -> bool:
 	return (stop_number() + route * 2) % 2 == 0
 
-func _add_stop_activities(result: Dictionary) -> void:
+func _add_event_actions(result: Dictionary) -> void:
 	match event_kind():
 		"breakdown":
 			if parts > 0:
@@ -249,6 +272,8 @@ func _add_stop_activities(result: Dictionary) -> void:
 				result.barter = "Обменять похлёбку на бензин"
 		"crossing": result.yield_herd = "Заглушить двигатель и пропустить животных"
 		"weather": result.shelter = "Укрыться на стоянке на полчаса"
+
+func _add_stop_activities(result: Dictionary) -> void:
 	if gathered.has(_stop_key()):
 		return
 	var kind := Road.poi_kind(stop_number(), route)
@@ -263,6 +288,7 @@ func _add_stop_activities(result: Dictionary) -> void:
 
 func actions() -> Dictionary:
 	var result := {}
+	_add_event_actions(result)
 	if at_stop():
 		var kind := posmod(stop_number() + route, 5)
 		_add_stop_activities(result)
@@ -335,6 +361,8 @@ func actions() -> Dictionary:
 func act(action: String) -> String:
 	if not actions().has(action):
 		return "Сейчас это действие недоступно."
+	if current_stop_id.begins_with("event:") and action in ["help_driver","call_driver","barter","yield_herd"]:
+		record_stop_visit(current_stop_id)
 	match action:
 		"help_driver", "call_driver":
 			events_done[_stop_key()] = "breakdown"
@@ -651,6 +679,10 @@ func load_game(path: String = PERSIST_PATH) -> bool:
 			car_x = float(data.get("car_x", 0.0))
 			car_heading = float(data.get("car_heading", 0.0))
 			camp_stories = data.get("camp_stories", {})
+			route_pose = data.get("route_pose", {})
+			stop_visits = data.get("stop_visits", {})
+			signed_stop_id = data.get("signed_stop_id", "")
+			odometer = data.get("odometer", data.distance)
 			current_stop_id = ""
 			hydration = data.get("hydration", 100.0)
 			return true
@@ -700,7 +732,26 @@ func _valid_save(data: Variant) -> bool:
 		var amount = data.get(field, 0)
 		if typeof(amount) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(amount) or amount < 0 or amount > CAN_CAPACITY:
 			return false
-	if data.get("segment_id", "main") not in ["main", "camp"] or not data.get("camp_stories", {}) is Dictionary:
+	if not data.get("segment_id", "main") is String or not data.get("camp_stories", {}) is Dictionary:
+		return false
+	var pose = data.get("route_pose", {})
+	if not pose is Dictionary or not data.get("signed_stop_id", "") is String or not data.get("stop_visits", {}) is Dictionary:
+		return false
+	if not pose.is_empty():
+		if not pose.get("edge_id") is String or pose.edge_id.is_empty():
+			return false
+		if typeof(pose.get("direction")) not in [TYPE_INT, TYPE_FLOAT] or absf(pose.direction) != 1.0:
+			return false
+		for key in ["arc_m", "lateral_m", "heading"]:
+			if typeof(pose.get(key)) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(pose[key]):
+				return false
+		if pose.arc_m < 0:
+			return false
+	for visits in data.get("stop_visits", {}).values():
+		if typeof(visits) not in [TYPE_INT, TYPE_FLOAT] or visits != floor(visits) or visits < 1:
+			return false
+	var saved_odometer = data.get("odometer", 0.0)
+	if typeof(saved_odometer) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(saved_odometer) or saved_odometer < 0:
 		return false
 	for saved_stage in data.get("camp_stories", {}).values():
 		if typeof(saved_stage) not in [TYPE_FLOAT, TYPE_INT] or saved_stage != floor(saved_stage) or saved_stage < RadioStory.INTRO or saved_stage > RadioStory.COMPLETE:

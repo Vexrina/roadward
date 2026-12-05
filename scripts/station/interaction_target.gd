@@ -16,9 +16,22 @@ const PROMPTS := {
 
 var action := ""
 var kind := ""
+var feedback := ""
+var stop_id := ""
 var car
 var journey
 const HOSE_LENGTH := 7.5
+
+func road_story(chapter: int) -> String:
+	if journey.endless:
+		return "Если увидишь дым у дороги, загляни к костру. Там всегда найдётся место."
+	match chapter:
+		0: return "Письма теперь везут попутками. Эту сумку мне вчера передал водитель у колонки."
+		1: return "Прислушивайся к мотору. На трассе ремень меняют у обочины, а в мастерской хотя бы руки можно согреть."
+		2: return "Я снимаю окна по дороге домой. Видишь тёплый свет и сразу вспоминаешь, кто там живёт."
+		3: return "У костра гитара быстро остывает. Первую песню обычно играю, пока чайник закипает."
+		4: return "Лучше всего слышно после заката. Записываю позывные карандашом, даже когда узнаю голос."
+	return "В Северном Фонаре всегда спрашивают, кого ты встретил по дороге."
 
 static func attach(object: Node3D, kind_name: String):
 	var component = object.get_node_or_null("InteractionTarget")
@@ -34,6 +47,10 @@ func select(vehicle, trip) -> void:
 	journey = trip
 	action = kind
 	match kind:
+		"visit_stop", "encounter":
+			stop_id = str(get_parent().get_meta("stop_id", ""))
+			if stop_id.is_empty() or stop_id != journey.current_stop_id:
+				action = ""
 		"pump":
 			if car.global_position.distance_to(global_position) > HOSE_LENGTH:
 				action = "far"
@@ -50,10 +67,30 @@ func _ready() -> void:
 	add_to_group("roadward_interactable")
 
 func interaction_prompt() -> String:
+	if action=="encounter": return car.road_world.graph.stop_name(stop_id)+" · E — осмотреться"
+	if action == "visit_stop":
+		if journey.signed_stop_id == stop_id:
+			return "Книга путников · E — перечитать свою запись"
+		if journey.stop_visits.has(stop_id):
+			return "Знакомая остановка · E — вписать дату возвращения"
+		return "Книга путников · E — оставить первую запись"
+	if kind == "traveler":
+		var title: String = journey.PEOPLE[journey.chapter] if not journey.endless and journey.chapter < journey.PEOPLE.size() else "Путник"
+		return title + " · E — поговорить"
 	return PROMPTS.get(action, "")
 
 func interact() -> void:
 	match action:
+		"visit_stop":
+			var already_signed: bool = journey.signed_stop_id == stop_id
+			var count: int = journey.record_stop_visit(stop_id)
+			var place: String = car.road_world.graph.stop_name(stop_id)
+			if already_signed:
+				feedback = "%s. На этой странице ваша запись №%d." % [place, count]
+			elif count == 1:
+				feedback = "%s. Вы впервые расписались в книге путников." % place
+			else:
+				feedback = "%s. Вы нашли свою подпись и отметили возвращение. Визитов: %d." % [place, count]
 		"fire":
 			journey.act("rest")
 		"npc":

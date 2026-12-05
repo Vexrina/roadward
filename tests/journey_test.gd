@@ -114,6 +114,14 @@ func _initialize() -> void:
 		j.travel(250)
 	check(j.collection_pages("photos") == 2 and j.collection_text("photos", 1).split("\n").size() == 2 and j.collection_text("photos", 99).contains("№7"), "Bounded photo album pages")
 	test_roadside()
+	j.distance = 250
+	j.camp_distance = 250
+	for edge: String in ["camp", "road/2", "shelter/8"]:
+		j.route_pose = {"edge_id": edge}
+		check(not j.at_stop() and not j._at_camp() and not j.actions().has("explore"),
+			"Side road at same Z cannot access highway stop or player camp")
+	j.route_pose = {"edge_id": "trunk/2"}
+	check(j.at_stop() and j._at_camp(), "Highway stop economy remains accessible")
 	print("Journey checks: ", failures.size(), " failed")
 	quit(0 if failures.is_empty() else 1)
 

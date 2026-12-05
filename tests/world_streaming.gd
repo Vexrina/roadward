@@ -48,9 +48,110 @@ func check(ok: bool, message: String) -> void:
 		push_error(message)
 		failed = true
 
+func test_graph(graph: RefCounted) -> void:
+	var exit_curve: Curve3D = graph.curves["road/2"]
+	var origin := exit_curve.sample_baked(0)
+	var heading := origin.direction_to(exit_curve.sample_baked(15))
+	var displacement := exit_curve.sample_baked(exit_curve.get_baked_length())-origin
+	check(heading.angle_to(Vector3.FORWARD)>deg_to_rad(70),"Ridge exit requires a real turn")
+	check(absf(displacement.x)>100 and absf(displacement.x)>2*absf(displacement.z),"Side road travels across the highway bearing")
+	check(absf(graph.nodes["main/7"].x-graph.nodes["main/13"].x)>150,"Highway sweeps across the region")
+	print("Ridge turn %.1f degrees; lateral %.1f m, forward %.1f m" % [rad_to_deg(heading.angle_to(Vector3.FORWARD)),displacement.x,-displacement.z])
+	var visited := {"station":true}
+	var frontier := ["station"]
+	while not frontier.is_empty():
+		var node: String = frontier.pop_back()
+		for edge: String in graph.adjacency[node]:
+			var pair: Array = graph.endpoints[edge]
+			var neighbor: String = pair[1] if pair[0] == node else pair[0]
+			if not visited.has(neighbor):
+				visited[neighbor] = true
+				frontier.append(neighbor)
+	check(visited.size() == graph.nodes.size(),"All road nodes reachable from station")
+	for id: String in graph.stops:
+		if not (id.begins_with("lookout:") or id.begins_with("lodge:")): continue
+		var edge: String = graph.stop_edge(id)
+		var tip: String = graph.endpoints[edge][1]
+		check(visited.has(tip) and graph.adjacency[tip].size() == 1,"Reachable dead end "+id)
+	var current := "main/2"
+	for edge: String in ["road/2","road/3","road/4","shelter/4","loop/2","trunk/6","trunk/5","trunk/4","trunk/3","trunk/2"]:
+		var ends: Array = graph.endpoints[edge]
+		check(current in ends,"Continuous loop at "+edge)
+		current = ends[1] if ends[0] == current else ends[0]
+	check(current=="main/2","Back to loop origin")
+	var other := World.RouteGraph.new(graph.seed_value,64,true)
+	check(graph.endpoints == other.endpoints and graph.stops == other.stops,"Identical seed, nodes and stops")
+	for edge: String in graph.curves:
+		var curve: Curve3D = graph.curves[edge]
+		var copy: Curve3D = other.curves[edge]
+		for i in curve.point_count:
+			check(curve.get_point_position(i)==copy.get_point_position(i) and curve.get_point_in(i)==copy.get_point_in(i) and curve.get_point_out(i)==copy.get_point_out(i),"Reproducible Bezier "+edge)
+	other = World.RouteGraph.new(graph.seed_value+1,64,true)
+	check(other.nodes != graph.nodes and other.endpoints != graph.endpoints,"Different seeds give different topology and layout")
+	var large := World.RouteGraph.new(graph.seed_value,256,true)
+	var p: Vector3 = graph.nodes["ridge/9"]
+	check(graph.local_edges(p,160) == large.local_edges(p,160),"Fourfold graph growth preserves local geometry")
+	check(graph.last_candidate_count == large.last_candidate_count and large.last_candidate_count < 40,"Bounded number of spatial candidates")
+	print("Graph: ",graph.curves.size()," / ",large.curves.size()," edges; ",visited.size()," reachable nodes; local candidates ",large.last_candidate_count)
+	for first in [14,158,758,794,1538]:
+		for side in [-1,1]:
+			var prefix := "upland/%d/%d/" % [first,side]
+			check(graph.ensure_edge(prefix+"through"),"Interdistrict road loads by saved ID")
+			var village: Vector3 = graph.nodes[prefix+"village"]
+			check(absf(village.x-graph.highway_node(first+6).x)>=899,"Wide road network beyond station")
+			var strip := floori(-village.z/graph.CELL)
+			check(graph.strip_edges(strip,graph.strip_width(strip),graph.highway_node(strip).x).has(prefix+"hill"),"Outer road included in streamed terrain")
+			check(graph.nodes[prefix+"village"]==large.nodes[prefix+"village"],"Regional layout independent of initial graph size")
+			var settlement := prefix+"settlement3"
+			check(graph.adjacency[settlement].size()>=2 and absf(graph.nodes[settlement].x-graph.highway_node(first+6).x)>3000,"Connected roads over three kilometres from highway")
+
+func test_radius() -> void:
+	var story := World.RouteGraph.new(107)
+	var infinite := World.RouteGraph.new(107,1,true)
+	for direction in [Vector3.LEFT,Vector3.RIGHT,Vector3.FORWARD,Vector3.BACK,Vector3(1,0,1).normalized()]:
+		var point: Vector3 = direction*93000
+		var roads := story.local_edges(point,1800)
+		check(not roads.is_empty(),"Roads near story border "+str(direction))
+		story.connect_to_camp(point)
+		var seen := {"station":true}
+		var queue := ["station"]
+		while not queue.is_empty():
+			var junction: String = queue.pop_back()
+			for road: String in story.adjacency[junction]:
+				for other: String in story.endpoints[road]:
+					if not seen.has(other):
+						seen[other] = true
+						queue.append(other)
+		if not roads.is_empty(): check(seen.has(story.endpoints[roads[0]][0]),"Reach 93 km from station in direction "+str(direction))
+		check(story.local_edges(direction*101000,1500).is_empty(),"Story radius in all directions")
+		check(not infinite.local_edges(direction*101000,1800).is_empty(),"Endless travel beyond story border")
+	var saved_edge := "tile/-35/24/south"
+	var restored := World.RouteGraph.new(107)
+	check(restored.ensure_edge(saved_edge) and story.ensure_edge(saved_edge),"Restore by distant edge ID")
+	var id: String = restored.edge_stops.get(saved_edge,[""])[0]
+	# This cell puts its encounter on the east arm.
+	var event_edge := "tile/-35/24/east" if id.is_empty() else saved_edge
+	id = restored.edge_stops[event_edge][0]
+	check(story.stops[id]==restored.stops[id],"Event regeneration independent of approach order")
+	print("Radial generation: four compass directions and diagonal, 93 km / 101 km, persistent event ",id)
+
 func _test() -> void:
 	var world := World.new()
 	root.add_child(world)
+	check(world.graph._districts.size()==1,"Start builds only the initial northern district")
+	test_radius()
+	test_graph(World.RouteGraph.new(world.world_seed,64,true))
+	var signs: Array[float] = []
+	for chunk: Node3D in world.chunks.values():
+		for label in chunk.find_children("*","Label3D",false,false):
+			if "\n" in label.text:
+				var meters: float = -label.global_position.z
+				if meters >= 0 and meters <= 300 and absf(label.global_position.x)<15: signs.append(meters)
+	signs.sort()
+	check(signs.size() == 2,"One board for each outbound fork on the first 300 m")
+	if signs.size() == 2:
+		check(signs[1]-signs[0] > 150,"Overlapping sign clusters on the starting highway")
+	print("Starting highway sign positions (m): ",signs)
 	var expected := world.AHEAD + world.BEHIND + 1
 	var camp_point := world.camp_position()
 	var stop_id := world.camp_id()
@@ -78,6 +179,24 @@ func _test() -> void:
 	check(not world.chunks.has(0), "Old chunk retained")
 	world.update_world(0,0,9)
 	check(world.camp_position() == camp_point and world.camp_id() == stop_id,"Camp persisted across streaming")
+	var shelf: Vector3 = world.graph.stops["lookout:107:8"]
+	check(world.stop_at(shelf,"shelter/8") == "lookout:107:8" and world.stop_at(shelf,"road/8") == "","Stop belongs to its edge")
+	world.update_world(750,0,9)
+	var cabinet := false
+	var signage := false
+	for active: Node3D in world.chunks.values():
+		for body in active.find_children("*","StaticBody3D",false,false):
+			cabinet = cabinet or body.get_meta("stop_id","") == "lookout:107:8"
+		for label in active.find_children("*","Label3D",false,false):
+			signage = signage or ("Метеопост" in label.text and "\n" in label.text)
+			if "\n" in label.text:
+				var point: Vector3 = label.global_position
+				point.y = 0
+				for road: String in world.graph.local_edges(point,12):
+					var curve: Curve3D = world.graph.curves[road]
+					check(point.distance_to(curve.get_closest_point(point)) > world._road_width(road)*0.5+3.1,"Sign over road or gravel shoulder")
+	check(cabinet and signage,"Physical destination and advance junction sign already streamed before approach")
+	world.update_world(0,0,9)
 	var regenerated: MultiMesh = world.chunks[0].find_children("*","MultiMeshInstance3D",false,false)[0].multimesh
 	check(regenerated.instance_count == initial_count, "Regenerated prop count changed")
 	check(regenerated.get_instance_transform(initial_count-1).is_equal_approx(first), "Regenerated transform changed")

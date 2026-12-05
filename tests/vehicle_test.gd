@@ -1,6 +1,9 @@
 extends SceneTree
 
 const Vehicle = preload("res://scripts/vehicle/vehicle.gd")
+const Journey = preload("res://scripts/journey/journey.gd")
+class TestRoad extends Node3D:
+	var graph = preload("res://scripts/world/route_graph.gd").new(107, 1)
 var failures := PackedStringArray()
 
 func _initialize() -> void:
@@ -107,10 +110,105 @@ func _test() -> void:
 		var stream := car._make_sound(music)
 		check(stream.data.size()==stream.loop_end*2 and stream.loop_end>0, "Bounded sound loop")
 	check(car.find_children("*","",true,false).size()==nodes_before, "No node growth")
+	test_route_motion(car)
 	car.free()
+	# Let the audio mixer release queued playbacks after the vehicle leaves the tree.
+	await create_timer(0.25).timeout
 	if failures.is_empty():
 		print("PASS vehicle drive, walk, camera, passenger, paint, lights, sound")
 	quit(0 if failures.is_empty() else 1)
+
+func test_route_motion(car: Vehicle) -> void:
+	var road := TestRoad.new()
+	car.road_world = road
+	car.speed_limit_factor = 1.0
+	var j := Journey.new()
+	# Produced by the save_game writer from the v0.2.0 tag.
+	check(j.load_game("res://tests/fixtures/journey_v020.json"), "Load real v0.2.0 save")
+	car.reset_pose(j.distance)
+	car.position.x = j.car_x
+	car.rotation.y = j.car_heading
+	car.restore_legacy_route(j.segment_id)
+	check(car.route_pose().edge_id == "camp" and car.position.distance_to(Vector3(25,0,-115)) < 0.1
+		and is_equal_approx(car.rotation.y, -0.3) and j.trunk_fuel == 25 and j.camp_stories["camp:107:0"] == 2,
+		"Migrate v0.2.0 camp position, heading, cargo and conversation")
+	var curve: Curve3D = road.graph.curves["shelter/8"]
+	var arc := 8.0
+	var tangent := car._tangent(curve, arc)
+	car.apply_route_pose({"edge_id":"shelter/8", "arc_m":arc, "direction":1,
+		"lateral_m":0.0, "heading":atan2(-tangent.x,-tangent.z)})
+	j.distance = car.distance
+	var initial_fuel := j.fuel
+	var initial_oil := j.oil
+	var initial_tires := j.tires
+	var initial_odometer := j.odometer
+	var previous := car.position
+	var measured := 0.0
+	for gear: int in [1,-1]:
+		car.speed = gear * 4.0
+		for i in 375:
+			var pose := car.route_pose()
+			var target := curve.sample_baked(clampf(pose.arc_m + gear * 3, 0, curve.get_baked_length()))
+			var bearing := car.position.direction_to(target) * gear
+			var steer := -gear * angle_difference(car.rotation.y, atan2(-bearing.x, -bearing.z)) * 2
+			car.speed = gear * 4.0
+			var moved := car._advance(1.0/60, 0, 0, clampf(steer, -1, 1))
+			measured += previous.distance_to(car.position)
+			previous = car.position
+			j.travel(moved, car.traveled_length)
+		if gear == 1:
+			check(car.route_pose().arc_m > arc + 22 and car.distance < -curve.sample_baked(arc).z,
+				"Independent branch advances in arc while highway coordinate decreases")
+	check(absf(car.route_pose().arc_m - arc) < 1 and car.route_pose().direction == 1,
+		"Reverse gear retraces arc while vehicle keeps facing B")
+	check(measured > 45 and is_equal_approx(j.odometer - initial_odometer, measured)
+		and is_equal_approx(initial_fuel - j.fuel, measured * Journey.FUEL_RATE)
+		and is_equal_approx(initial_oil - j.oil, measured * 0.009)
+		and is_equal_approx(initial_tires - j.tires, measured * 0.011), "Curve and reverse odometer, fuel and wear")
+	j.route_pose = car.route_pose()
+	j.record_stop_visit("lookout:107:8")
+	var slot := "user://roadward_route_pose_%d.json" % OS.get_process_id()
+	check(j.save_game(slot), "Save far branch")
+	var restored := Journey.new()
+	check(restored.load_game(slot), "Reload far branch")
+	car.reset_pose(0)
+	car.apply_route_pose(restored.route_pose)
+	check(car.position.distance_to(previous) < 0.02 and car.route_pose().edge_id == "shelter/8"
+		and restored.stop_visits["lookout:107:8"] == 1 and restored.trunk_fuel == 25, "Restore pose, cargo and visits")
+	check(restored.save_game(slot) and j.load_game(slot) and j.route_pose == restored.route_pose
+		and is_equal_approx(j.odometer, restored.odometer), "Second save and reload preserves new format")
+	for suffix in ["", ".bak"]:
+		if FileAccess.file_exists(slot + suffix): DirAccess.remove_absolute(slot + suffix)
+	car.reset_pose(22)
+	car.speed = 3.0
+	for i in 700:
+		car.speed = 3.0
+		car._advance(1.0/60,0,0,1)
+		if cos(car.rotation.y) < -0.995: break
+	check(car.route_pose().direction == -1 and cos(car.rotation.y) < -0.995, "Shoulder permits physical U-turn")
+	var before := car.route_pose()
+	car._advance(0.1,1,0,0)
+	check(car.route_pose().arc_m < before.arc_m, "Forward gear travels toward A")
+	car.apply_route_pose({"edge_id":"trunk/2", "arc_m":3, "direction":-1, "lateral_m":-1, "heading":PI})
+	for i in 120:
+		car.speed = 4
+		car._advance(1.0/60,0,0,0)
+	check(car.route_pose().edge_id == "trunk/1" and car.route_pose().direction == -1,
+		"Oncoming vehicle takes connected southbound exit")
+	for i in 120:
+		car.speed = -4
+		car._advance(1.0/60,0,0,0)
+	check(car.route_pose().edge_id == "trunk/2" and car.route_pose().direction == -1
+		and absf(car.route_pose().arc_m - 3) < 0.1, "Reverse gear crosses junction in opposite direction")
+	road.graph._add("crossing", "isolated/a","isolated/b", Vector3(-5,0,-20),Vector3(5,0,-20))
+	car.reset_pose(17)
+	for i in 90:
+		car.speed = 4
+		car._advance(1.0/60,0,0,0)
+	check(car.route_pose().edge_id == "approach" and car.route_pose().arc_m > 22,
+		"Intersecting geometry without a node cannot transfer vehicle")
+	car.road_world = null
+	road.free()
 
 func _axis(axis: JoyAxis, value: float) -> void:
 	var event := InputEventJoypadMotion.new()

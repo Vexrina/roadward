@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
+from zipfile import ZIP_DEFLATED, ZipFile
 
 
 def build(editor: Path, template: Path | None) -> None:
@@ -39,7 +40,13 @@ def build(editor: Path, template: Path | None) -> None:
             shutil.copy2(stage / dll, output.parent / dll)
         (output.parent / "steam_appid.txt").write_text("480\n", encoding="ascii")
         binary.replace(output)
-    print(output)
+    version = re.search(r'^config/version="([\w.-]+)"$', config, re.MULTILINE).group(1)
+    archive = output.with_name(f"Roadward-v{version}-Windows-x64.zip")
+    with ZipFile(archive, "w", compression=ZIP_DEFLATED) as package:
+        for name in ("Roadward.exe", "libgodotsteam.windows.template_release.x86_64.dll",
+                     "steam_api64.dll", "steam_appid.txt"):
+            package.write(output.parent / name, name)
+    print(archive)
 
 
 if __name__ == "__main__":

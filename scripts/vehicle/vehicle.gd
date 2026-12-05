@@ -1,5 +1,6 @@
 extends Node3D
-## Distance increases towards world -Z. All motion advances in the caller's simulation step.
+## The chassis moves in world space. Its route address is an oriented edge,
+## baked arc length and signed shoulder offset. Highway mileage is derived from Z.
 
 const MAX_SPEED := 32.0
 const REVERSE_SPEED := 5.0
@@ -27,9 +28,18 @@ var _bass: AudioStreamPlayer
 var _collision_query := PhysicsRayQueryParameters3D.new()
 
 var distance := 0.0:
+	get:
+		return maxf(0.0, -position.z)
 	set(value):
-		distance = maxf(0.0, value)
-		position.z = -distance
+		position.z = -maxf(0.0, value)
+		_edge_id = ""
+var _edge_id := ""
+var _arc_m := 0.0
+var _lateral_m := 0.0
+var _direction := 1
+var travel_budget := INF
+const SHOULDER_LIMIT := 12.0
+const JUNCTION_RADIUS := 9.0
 var speed := 0.0
 var on_foot := false
 var exit_pending := false
@@ -228,7 +238,73 @@ func reset_pose(saved_distance: float) -> void:
 	_walk_pos = Vector3.ZERO
 	_jump_speed = 0.0
 	_jump_held = false
+	if road_world:
+		restore_legacy_route("main")
 	_update_camera(1.0, false)
+
+func route_pose() -> Dictionary:
+	return {"edge_id": _edge_id, "arc_m": _arc_m, "direction": _direction,
+		"lateral_m": _lateral_m, "heading": rotation.y}
+
+func _tangent(curve: Curve3D, arc: float) -> Vector3:
+	return curve.sample_baked(maxf(0, arc - 0.25)).direction_to(
+		curve.sample_baked(minf(curve.get_baked_length(), arc + 0.25)))
+
+func apply_route_pose(pose: Dictionary) -> void:
+	if not road_world or not road_world.graph.ensure_edge(pose.get("edge_id", "")):
+		return
+	_edge_id = pose.edge_id
+	var curve: Curve3D = road_world.graph.curves[_edge_id]
+	_arc_m = clampf(pose.arc_m, 0, curve.get_baked_length())
+	_lateral_m = clampf(pose.lateral_m, -SHOULDER_LIMIT, SHOULDER_LIMIT)
+	rotation.y = pose.heading
+	_direction = pose.direction
+	position = curve.sample_baked(_arc_m) + _tangent(curve, _arc_m).cross(Vector3.UP) * _lateral_m
+
+func restore_legacy_route(previous: String) -> void:
+	var graph = road_world.graph
+	_edge_id = graph.legacy_edge(position, previous)
+	_project_onto_edge(position)
+
+func _project_onto_edge(point: Vector3) -> void:
+	var curve: Curve3D = road_world.graph.curves[_edge_id]
+	_arc_m = curve.get_closest_offset(point)
+	var center := curve.sample_baked(_arc_m)
+	var tangent := _tangent(curve, _arc_m)
+	var right := tangent.cross(Vector3.UP)
+	_lateral_m = clampf((point - center).dot(right), -SHOULDER_LIMIT, SHOULDER_LIMIT)
+	_direction = 1 if (-basis.z).dot(tangent) >= 0 else -1
+	position = center + right * _lateral_m
+
+func _choose_exit(point: Vector3, motion: Vector3) -> void:
+	var graph = road_world.graph
+	var edge: Curve3D = graph.curves[_edge_id]
+	var length := edge.get_baked_length()
+	var end := 0 if _arc_m < JUNCTION_RADIUS else 1
+	if minf(_arc_m, length - _arc_m) > JUNCTION_RADIUS:
+		return
+	var node: String = graph.endpoints[_edge_id][end]
+	# Compare the driver's projected path only with arms of this junction.
+	var ahead := point + motion * 4.0
+	var best := _edge_id
+	var best_error := ahead.distance_to(edge.get_closest_point(ahead))
+	for candidate: String in graph.adjacency[node]:
+		if candidate == _edge_id:
+			continue
+		var other: Curve3D = graph.curves[candidate]
+		var exit_end: int = graph.endpoints[candidate].find(node)
+		var exit_arc := 0.0 if exit_end == 0 else other.get_baked_length()
+		var outward := _tangent(other, exit_arc) * (1 if exit_end == 0 else -1)
+		if outward.dot(motion) <= 0.0:
+			continue
+		var junction := other.sample_baked(exit_arc)
+		if (point - junction).dot(outward) <= 0.0:
+			continue
+		var error := ahead.distance_to(other.get_closest_point(ahead))
+		if error + 0.08 < best_error:
+			best = candidate
+			best_error = error
+	_edge_id = best
 
 func toggle_foot() -> bool:
 	if not on_foot and not is_zero_approx(speed):
@@ -311,6 +387,7 @@ func _key(key: Key) -> bool:
 
 func drive(delta: float, enabled: bool) -> float:
 	_active = enabled
+	traveled_length = 0.0
 	var dt := clampf(delta, 0.0, 0.1)
 	var moved := 0.0
 	if enabled:
@@ -357,23 +434,30 @@ func _advance(dt: float, throttle: float, brake: float, steer: float, reverse: f
 			acceleration = 7.0 * throttle
 	speed = move_toward(speed, target, dt * acceleration)
 	_steer = move_toward(_steer, steer, dt * 3.5)
-	var roll := speed * dt
+	var roll := signf(speed) * minf(absf(speed) * dt, travel_budget)
 	var curvature := _steer * 0.34 / (1.0 + absf(speed) * 0.075)
 	var yaw_step := -roll * curvature
 	var mid_heading := rotation.y + yaw_step * 0.5
 	rotation.y = wrapf(rotation.y + yaw_step, -PI, PI)
-	var previous_x := position.x
-	var next_x := position.x - sin(mid_heading) * roll
-	var moved := maxf(-distance, cos(mid_heading) * roll)
-	distance += moved
-	position.x = road_world.drivable_x(next_x,distance) if road_world else clampf(next_x,-ROAD_LIMIT,ROAD_LIMIT)
-	traveled_length = Vector2(position.x - previous_x, moved).length()
-	if distance <= 0.0 and cos(mid_heading) * roll < 0:
+	var before := position
+	var motion := Vector3.FORWARD.rotated(Vector3.UP, mid_heading)
+	var point := before + motion * roll
+	if road_world:
+		if _edge_id.is_empty():
+			restore_legacy_route("main")
+		if not is_zero_approx(roll):
+			_choose_exit(point, motion * signf(roll))
+			_project_onto_edge(point)
+	else:
+		position.x = clampf(point.x, -ROAD_LIMIT, ROAD_LIMIT)
+		position.z = minf(0, point.z)
+	traveled_length = before.distance_to(position)
+	if (not road_world and distance <= 0.0 and point.z > 0) or (travel_budget < INF and traveled_length >= travel_budget):
 		speed = 0.0
 	_body.rotation.z = -_steer * clampf(speed*0.002,-0.035,0.035)
 	for wheel in _wheels:
 		wheel.rotate_x(-roll/0.39)
-	return moved
+	return distance - maxf(0,-before.z)
 
 func _walk(dt: float, input_axis: Vector2, run: bool, crouch: bool, jump: bool) -> void:
 	var direction := Vector3(input_axis.x,0,input_axis.y).limit_length(1.0).rotated(Vector3.UP,_look.x)
@@ -513,6 +597,10 @@ func sync_passenger(meters: float, mps: float, lateral: float, look_enabled := t
 		distance = lerpf(distance, meters, smoothing)
 		position.x = lerpf(position.x, lateral, smoothing)
 	rotation.y = lerp_angle(rotation.y,heading,smoothing)
+	sync_passenger_pose(mps, look_enabled)
+
+func sync_passenger_pose(mps: float, look_enabled := true) -> void:
+	var dt := clampf(get_process_delta_time(), 0.0, 0.1)
 	speed = clampf(mps, -REVERSE_SPEED, MAX_SPEED)
 	on_foot = false
 	_active = look_enabled

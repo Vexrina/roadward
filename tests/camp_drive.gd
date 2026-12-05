@@ -50,6 +50,12 @@ func drive_to(goal: float, branch: bool) -> void:
 		var remaining: float = direction * (goal - car.distance)
 		var sample: float = car.distance + direction * 3
 		var x: float = game.world.camp_road_x(sample) if branch and sample >= 45 and sample <= 185 else 0
+		if branch and sample >= 250 and sample < 750:
+			for edge: String in ["road/2","road/3","road/4","shelter/4"]:
+				var curve: Curve3D = game.world.graph.curves[edge]
+				if sample <= -curve.get_point_position(curve.point_count-1).z:
+					x = game.world.graph.center_x(sample,edge)
+					break
 		var heading := -atan2((x - car.position.x) * direction, 3.0)
 		var steer := -angle_difference(car.rotation.y, heading) * direction * 2
 		control("rw_left", -steer)
@@ -113,6 +119,18 @@ func _run() -> void:
 func scenario() -> void:
 	var npc: Vector3 = game.world.camp_position()
 	var id: String = game.world.camp_id()
+	press_e()
+	await walk_to(Vector3(6,0,3.8))
+	aim(Vector3(8.7,1.3,3.8))
+	press_e()
+	if not require(game.page == "dialogue" and game.dialogue_choices().has("talk"),"Speak to Vera by looking and pressing E"): return
+	game.choose_reply("talk")
+	if not require(game.journey.destination >= 0,"Accept Vera errand"): return
+	if not require(game.page == "dialogue" and game.body.get_child(1).text.contains(game.journey.REQUESTS[0]),"Vera answers above choices"): return
+	game.choose_reply("road_story")
+	if not require(game.page == "dialogue" and game.body.get_child(1).text == game.speaker.road_story(0),"Continue talking to Vera"): return
+	game.choose_reply("leave")
+	await board()
 	await drive_to(-npc.z,true)
 	if not require(game.journey.segment_id == "camp","Physical fork"): return
 	press_e()
@@ -120,7 +138,10 @@ func scenario() -> void:
 	await walk_to(npc + Vector3(-2,0,6))
 	if not require(game.page == "", "Walking away closes dialogue"): return
 	if not await talk(npc): return
+	game.choose_reply("ask")
+	if not require(game.page == "dialogue" and game.body.get_child(1).text.begins_with("Северную почту."),"Nina answers above choices without closing"): return
 	game.choose_reply("accept")
+	game.choose_reply("leave")
 	await walk_to(npc + Vector3(-2,0,-2.5))
 	await walk_to(npc + Vector3(2,0,-2.5))
 	aim(npc + Vector3(3,0.4,-1))
@@ -158,7 +179,8 @@ func scenario() -> void:
 	game.choose_reply("deliver")
 	if game.page == "dialogue": game.choose_reply("leave")
 	await board()
-	await drive_to(680,true)
+	await drive_to(745,true)
+	if not require(game.journey.segment_id == "shelter/4" and car.position.distance_to(game.world.graph.curves["shelter/4"].get_closest_point(car.position))<4,"Drive to outer turnout"): return
 	if not require(not game.world.chunks.has(0),"Camp unloaded"): return
 	await drive_to(-npc.z,true)
 	press_e()
