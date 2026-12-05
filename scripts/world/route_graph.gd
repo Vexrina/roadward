@@ -1,11 +1,12 @@
 ﻿extends RefCounted
 
-const FORK := 45.0
-const CAMP := 115.0
-const JOIN := 185.0
-const CELL := 125.0
-const DISTRICT := 1500.0
-const RADIUS := 96000.0
+const LAYOUT_SCALE := 10.0
+const FORK := 450.0
+const CAMP := 1150.0
+const JOIN := 1850.0
+const CELL := 1250.0
+const DISTRICT := 15000.0
+const RADIUS := 960000.0
 const ENCOUNTERS := {"breakdown":"Машина у обочины","barter":"Костёр путников","crossing":"Звериная тропа"}
 var endless: bool
 var _tiles := {}
@@ -33,21 +34,21 @@ func _init(world_seed: int, regions := 1, unbounded := false) -> void:
 	seed_value = world_seed
 	var rng := RandomNumberGenerator.new()
 	rng.seed = world_seed
-	camp_offset = rng.randf_range(24.0,30.0)
-	main_offset = -rng.randf_range(2.0,3.2)
+	camp_offset = rng.randf_range(240.0,300.0)
+	main_offset = -rng.randf_range(20.0,32.0)
 	_add("approach","station","fork",Vector3.ZERO,Vector3(0,0,-FORK))
 	for id: String in ["main","camp"]:
 		var curve := Curve3D.new()
 		var offset := camp_offset if id == "camp" else main_offset
 		var handle := Vector3(0,0,(CAMP-FORK)/3)
 		var fork_handle := Vector3(offset*0.43,0,-handle.z)
-		if id == "camp": fork_handle = Vector3(offset*0.9,0,-7)
+		if id == "camp": fork_handle = Vector3(offset*0.9,0,-70)
 		curve.add_point(Vector3(0,0,-FORK),Vector3.ZERO,fork_handle)
 		curve.add_point(Vector3(offset,0,-CAMP),handle,-handle)
 		curve.add_point(Vector3(0,0,-JOIN),Vector3(fork_handle.x,0,handle.z))
 		_register(id,"fork","join",curve)
 	_stop("camp:%d:0" % world_seed,"camp",Vector3(camp_offset+6,0,-CAMP))
-	_add("trunk/1","join","main/2",Vector3(0,0,-JOIN),Vector3(0,0,-250))
+	_add("trunk/1","join","main/2",Vector3(0,0,-JOIN),Vector3(0,0,-2500))
 	_trunk_end = 2+regions*12
 	_layout_rng.state = rng.state
 	for region in regions:
@@ -91,9 +92,9 @@ func _outer_roads(first: int) -> void:
 		var near := prefix+"pass"
 		var far := prefix+"crossing"
 		var outer := prefix+"village"
-		var a := highway_node(first+3)+Vector3(side*rng.randf_range(490,730),0,rng.randf_range(-100,100))
-		var b := highway_node(first+9)+Vector3(side*rng.randf_range(450,810),0,rng.randf_range(-105,105))
-		var c := highway_node(first+6)+Vector3(side*rng.randf_range(900,1300),0,rng.randf_range(-170,170))
+		var a := highway_node(first+3)+Vector3(side*rng.randf_range(490,730),0,rng.randf_range(-100,100))*LAYOUT_SCALE
+		var b := highway_node(first+9)+Vector3(side*rng.randf_range(450,810),0,rng.randf_range(-105,105))*LAYOUT_SCALE
+		var c := highway_node(first+6)+Vector3(side*rng.randf_range(900,1300),0,rng.randf_range(-170,170))*LAYOUT_SCALE
 		var inner_a := "ridge/%d" % (first+2) if side==ridge_side else "market/%d" % first
 		var inner_b := "ridge/%d" % (first+8) if side==ridge_side else "valley/%d" % (first+8)
 		_add(prefix+"out",inner_a,near,nodes[inner_a],a)
@@ -111,7 +112,7 @@ func _outer_roads(first: int) -> void:
 		for column in range(1,4):
 			var site := prefix+"settlement%d" % column
 			var position := highway_node(first+6)+Vector3(
-				side*(1120+column*750+rng.randf_range(-220,220)),0,rng.randf_range(-470,470))
+				side*(1120+column*750+rng.randf_range(-220,220)),0,rng.randf_range(-470,470))*LAYOUT_SCALE
 			_add(prefix+"county%d" % column,previous,site,nodes[previous],position)
 			previous = site
 		_add_encounter(prefix+"out")
@@ -125,15 +126,15 @@ func _link_district(first: int) -> void:
 	var near := "valley/%d" % first
 	var market := "market/%d" % first
 	var far := "valley/%d" % (first+8)
-	var near_pos := highway_node(first)+Vector3(-side*185,0,85)
-	var market_pos := highway_node(first+2)+Vector3(-side*225,0,55)
-	var far_pos := highway_node(first+8)+Vector3(-side*155,0,-40)
+	var near_pos := highway_node(first)+Vector3(-side*185,0,85)*LAYOUT_SCALE
+	var market_pos := highway_node(first+2)+Vector3(-side*225,0,55)*LAYOUT_SCALE
+	var far_pos := highway_node(first+8)+Vector3(-side*155,0,-40)*LAYOUT_SCALE
 	_add("valley_lane/%d" % first,near,market,near_pos,market_pos)
 	var valley := Curve3D.new()
-	var middle := market_pos.lerp(far_pos,0.5)+Vector3(side*85,0,0)
-	valley.add_point(market_pos,Vector3.ZERO,Vector3(side*48,0,-88))
-	valley.add_point(middle,Vector3(0,0,105),Vector3(0,0,-105))
-	valley.add_point(far_pos,Vector3(side*52,0,85))
+	var middle := market_pos.lerp(far_pos,0.5)+Vector3(side*85,0,0)*LAYOUT_SCALE
+	valley.add_point(market_pos,Vector3.ZERO,Vector3(side*48,0,-88)*LAYOUT_SCALE)
+	valley.add_point(middle,Vector3(0,0,105)*LAYOUT_SCALE,Vector3(0,0,-105)*LAYOUT_SCALE)
+	valley.add_point(far_pos,Vector3(side*52,0,85)*LAYOUT_SCALE)
 	_register("valley_lane/%d" % (first+1),market,far,valley)
 	var crossing := "main/%d" % (first+2)
 	var east := "ridge/%d" % (first+2)
@@ -141,16 +142,16 @@ func _link_district(first: int) -> void:
 	_add("market_road/%d" % (first+1),crossing,east,nodes[crossing],nodes[east])
 	if first == 2:
 		_add("station/valley","station",near,Vector3.ZERO,near_pos)
-		var farm := Vector3(side*146,0,-86)
+		var farm := Vector3(side*146,0,-86)*LAYOUT_SCALE
 		_add("station/farm","station","farm",Vector3.ZERO,farm)
 		_add("farm/ridge","farm",ridge,farm,nodes[ridge])
 		_town_roads(side,"farm",ridge,"orchard")
 		_town_roads(-side,near,market,"mill")
-		var south := Vector3(side*55,0,205)
+		var south := Vector3(side*55,0,205)*LAYOUT_SCALE
 		_add("south/station","station","south",Vector3.ZERO,south)
 		for town: String in ["mill","orchard"]:
 			var square := town+"/square"
-			var river := Vector3(nodes[square].x*0.83,0,270 if town=="mill" else 195)
+			var river := Vector3(nodes[square].x*0.83,0,2700 if town=="mill" else 1950)
 			_add("south/"+town,"south","south/"+town,south,river)
 			_add("south/"+town+"/bridge","south/"+town,square,river,nodes[square])
 
@@ -186,10 +187,10 @@ func _join_districts(first: int) -> void:
 func _town_roads(side: float, inner: String, outer: String, town: String) -> void:
 	var square := town+"/square"
 	var bridge := town+"/bridge"
-	var square_pos := Vector3(side*408,0,-103 if town=="mill" else -155)
-	var bridge_pos := Vector3(side*535,0,-385 if town=="mill" else -445)
+	var square_pos := Vector3(side*408,0,-103 if town=="mill" else -155)*LAYOUT_SCALE
+	var bridge_pos := Vector3(side*535,0,-385 if town=="mill" else -445)*LAYOUT_SCALE
 	var inn := town+"/inn"
-	var inn_pos := Vector3(side*795,0,-235 if town=="mill" else -175)
+	var inn_pos := Vector3(side*795,0,-235 if town=="mill" else -175)*LAYOUT_SCALE
 	_add(town+"/street",inner,square,nodes[inner],square_pos)
 	_add(town+"/river",square,bridge,square_pos,bridge_pos)
 	_add(town+"/fields",bridge,outer,bridge_pos,nodes[outer])
@@ -202,12 +203,12 @@ func _trunk(i: int) -> void:
 	if not curves.has(id):
 		_add(id,"main/%d" % i,"main/%d" % (i+1),highway_node(i),highway_node(i+1))
 
-func highway_node(i: int) -> Vector3:
-	var m := CELL*i
+func highway_node(i: float) -> Vector3:
+	var m := CELL*i/LAYOUT_SCALE
 	var sweep := sin((m-500)*TAU/1500.0)*smoothstep(250,500,m)
 	var phase := float(posmod(seed_value,997))*TAU/997
 	var uplands := (630*sin(m/730+phase)+380*sin(m/430+phase*2))*smoothstep(1250,2200,m)
-	return Vector3(sweep*(85 if seed_value%2 else -85)+uplands,0,-m)
+	return Vector3(sweep*(85 if seed_value%2 else -85)+uplands,0,-m)*LAYOUT_SCALE
 
 func ensure_edge(id: String) -> bool:
 	if curves.has(id): return true
@@ -235,27 +236,27 @@ func _region(layout: Dictionary, first: int) -> void:
 		var n := first+i
 		var next := highway_node(n+1)
 		var width: float = layout.widths[i]
-		next.x += side*(width + 72*(1+sin(i*0.86))*0.5)
+		next.x += LAYOUT_SCALE*side*(width + 72*(1+sin(i*0.86))*0.5)
 		if i == 0:
-			next = origin + Vector3(side*(94+width*0.25),0,-40)
+			next = origin + Vector3(side*(94+width*0.25),0,-40)*LAYOUT_SCALE
 		var junction := "ridge/%d" % (n+1)
 		if i == 0:
 			var turn := Curve3D.new()
-			turn.add_point(origin,Vector3.ZERO,Vector3(side*39,0,-4))
-			turn.add_point(next,Vector3(-side*24,0,20))
+			turn.add_point(origin,Vector3.ZERO,Vector3(side*39,0,-4)*LAYOUT_SCALE)
+			turn.add_point(next,Vector3(-side*24,0,20)*LAYOUT_SCALE)
 			_register("road/%d" % n,previous,junction,turn)
 		else:
 			_add("road/%d" % n,previous,junction,origin,next)
 		if i == loop_turn or i == dead_turn:
-			var spur := next + Vector3(side*65,0,48 if i == dead_turn else -CELL)
+			var spur := next + Vector3(side*650,0,480 if i == dead_turn else -CELL)
 			var spur_node := "spur/%d" % n
 			var edge := "shelter/%d" % n
 			if i == dead_turn:
 				# Enter off the ridge at a shallow angle, then double back
 				# towards the ridge's previous kilometre on the final approach.
 				var curve := Curve3D.new()
-				curve.add_point(next,Vector3.ZERO,Vector3(side*13,0,-18))
-				curve.add_point(spur,Vector3(-side*2,0,-38))
+				curve.add_point(next,Vector3.ZERO,Vector3(side*13,0,-18)*LAYOUT_SCALE)
+				curve.add_point(spur,Vector3(-side*2,0,-38)*LAYOUT_SCALE)
 				_register(edge,junction,spur_node,curve)
 			else:
 				_add(edge,junction,spur_node,next,spur)
@@ -280,10 +281,10 @@ func _add_encounter(edge: String) -> void:
 	rng.seed = hash(Vector2i(edge.hash(),seed_value))
 	var length := curve.get_baked_length()
 	var trial := curve.sample_baked(length*0.5)
-	var biome := posmod(floori(trial.length()/750),10)
+	var biome := posmod(floori(trial.length()/7500),10)
 	var kind := "crossing" if biome in [1,2,4] else ("barter" if rng.randf()<0.5 else "breakdown")
 	# A broken vehicle or trading camp sits near a junction; wildlife uses the wooded stretch.
-	var arc := length*rng.randf_range(0.35,0.65) if kind=="crossing" else minf(length*0.2,rng.randf_range(30,75))
+	var arc := length*rng.randf_range(0.35,0.65) if kind=="crossing" else minf(length*0.2,rng.randf_range(300,750))
 	var point := curve.sample_baked(arc)
 	var right := point.direction_to(curve.sample_baked(arc+1)).cross(Vector3.UP)
 	_stop("event:%s:%d:%s" % [kind,seed_value,edge],edge,point+right*7)
@@ -295,9 +296,9 @@ func _tile_position(cell: Vector2i) -> Vector3:
 	if cell==Vector2i.ZERO: return nodes.south
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(Vector3i(seed_value,cell.x,cell.y))
-	var x := cell.x*DISTRICT+rng.randf_range(-220,220)
+	var x := cell.x*DISTRICT+LAYOUT_SCALE*rng.randf_range(-220,220)
 	if cell.y<0: x += highway_node(-cell.y*12).x
-	return Vector3(x,0,cell.y*DISTRICT+rng.randf_range(-220,220))
+	return Vector3(x,0,cell.y*DISTRICT+LAYOUT_SCALE*rng.randf_range(-220,220))
 
 func _valid_tile(cell: Vector2i) -> bool:
 	return cell.y>=0 or absi(cell.x)>=3
@@ -342,7 +343,7 @@ func connect_to_camp(point: Vector3) -> void:
 	for i in range(steps+1):
 		var sample := point*(float(i)/steps)
 		ensure_area(sample,0)
-		if absf(sample.x)<5500:
+		if absf(sample.x)<55000:
 			var index := floori(-sample.z/CELL)
 			_ensure_range(index-8,index+8)
 
@@ -381,7 +382,7 @@ func _add(id: String, a: String, b: String, start: Vector3, end: Vector3) -> voi
 		var bends := RandomNumberGenerator.new()
 		bends.seed = hash(Vector2i(seed_value,id.hash()))
 		var crosswise := delta.normalized().cross(Vector3.UP)
-		var bend := minf(130,delta.length()*0.16)
+		var bend := minf(1300,delta.length()*0.16)
 		curve.add_point(start,Vector3.ZERO,delta/3+crosswise*bends.randf_range(-bend,bend))
 		curve.add_point(end,-delta/3+crosswise*bends.randf_range(-bend,bend))
 		_register(id,a,b,curve)
@@ -396,13 +397,15 @@ func _add(id: String, a: String, b: String, start: Vector3, end: Vector3) -> voi
 		var side := 1.0 if section % 2 == 0 else -1.0
 		var offset := bends.randf_range(14,22) if ridge else bends.randf_range(8,14)
 		var t := bends.randf_range(0.43,0.57)
-		var apex := start.lerp(end,t) + Vector3.RIGHT*side*offset
+		var apex := start.lerp(end,t) + Vector3.RIGHT*side*offset*LAYOUT_SCALE
 		curve.add_point(start,Vector3.ZERO,handle*t)
 		curve.add_point(apex,-delta*t/3,delta*(1-t)/3)
 		curve.add_point(end,-handle*(1-t))
 		_register(id,a,b,curve)
 		return
-	curve.add_point(start,Vector3.ZERO,handle)
+	# Branch away beyond the station forecourt so its pumps stay accessible.
+	var departure := Vector3(0,0,handle.z) if a=="station" else handle
+	curve.add_point(start,Vector3.ZERO,departure)
 	curve.add_point(end,-handle)
 	_register(id,a,b,curve)
 
@@ -414,7 +417,7 @@ func _register(id: String, a: String, b: String, curve: Curve3D) -> void:
 			var p := curve.get_point_position(i)
 			for q: Vector3 in [p,p+curve.get_point_in(i),p+curve.get_point_out(i)]:
 				if q.length()>RADIUS-16: return
-	curve.bake_interval = 1.0
+	curve.bake_interval = 8.0
 	curves[id] = curve
 	endpoints[id] = [a,b]
 	for node: String in [a,b]:
@@ -450,7 +453,7 @@ func local_edges(point: Vector3, radius: float, expand := true) -> Array:
 	if expand: ensure_area(point,radius)
 	var xy := Vector2(point.x,point.z)
 	var bounds := Rect2(xy-Vector2.ONE*radius,Vector2.ONE*radius*2)
-	if expand and absf(point.x)<5500+radius:
+	if expand and absf(point.x)<55000+radius:
 		_ensure_range(floori(-bounds.end.y/CELL)-1,ceili(-bounds.position.y/CELL)+1)
 	var found := {}
 	for x in range(floori(bounds.position.x/CELL),floori(bounds.end.x/CELL)+1):
@@ -488,9 +491,10 @@ func legacy_edge(point: Vector3, previous: String) -> String:
 	return "trunk/%d" % i
 
 func nearest(point: Vector3, previous: String) -> String:
-	var winner := legacy_edge(point,previous)
+	point.y = 0
+	var winner := previous if curves.has(previous) else "approach"
 	var best := INF
-	for id: String in local_edges(point,40):
+	for id: String in local_edges(point,40,false):
 		var curve: Curve3D = curves[id]
 		var error := point.distance_to(curve.get_closest_point(point))
 		if id == previous: error -= 0.3

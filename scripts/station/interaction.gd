@@ -58,4 +58,4 @@ static func interact(car, journey) -> bool:
 	if not selected:
 		return false
 	selected.interact()
-	return selected.action in ["buy", "pump", "take", "store", "pour", "fire", "visit_stop"]
+	return selected.action in ["buy", "pump", "take", "store", "pour", "fire", "visit_stop", "pickup"]

@@ -40,6 +40,7 @@ func _expect(condition: Callable, message: String, timeout_ms := 4000) -> bool:
 func _test() -> void:
 	var host := _game("Driver")
 	host.start_host()
+	host.journey.hydration = 50
 	if not host.host_active:
 		push_error("Could not start ENet server")
 		quit(1)
@@ -53,11 +54,12 @@ func _test() -> void:
 		clients.append(guest)
 	await _expect(func(): return host.multiplayer.get_peers().size() == 3, "Host did not admit three passengers")
 	for guest in clients:
-		await _expect(func(): return guest.passenger and guest.remote_actions.has("explore"), "Missing initial authoritative snapshot")
-	clients[0].take_action("explore")
-	await _expect(func(): return host.journey.discoveries.size() == 1, "Passenger action did not reach host")
+		await _expect(func(): return guest.passenger and guest.remote_actions.has("drink"), "Missing initial authoritative snapshot")
+	clients[0].show_page("inventory")
+	clients[0].take_action("drink")
+	await _expect(func(): return host.journey.hydration == 100 and host.journey.water == 2, "Passenger action did not reach host")
 	for guest in clients:
-		await _expect(func(): return not guest.remote_actions.has("explore"), "Host action did not propagate to all passengers")
+		await _expect(func(): return not guest.remote_actions.has("drink"), "Host action did not propagate to all passengers")
 	host.journey.travel(88)
 	host.car.reset_pose(host.journey.distance)
 	await _expect(func(): return abs(clients[1].remote_distance - 88) < 0.1, "Vehicle distance out of sync")

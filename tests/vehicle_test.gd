@@ -4,6 +4,12 @@ const Vehicle = preload("res://scripts/vehicle/vehicle.gd")
 const Journey = preload("res://scripts/journey/journey.gd")
 class TestRoad extends Node3D:
 	var graph = preload("res://scripts/world/route_graph.gd").new(107, 1)
+	var grade := 0.0
+	var lake_depth := 0.0
+	func ground_height(_x: float, z: float) -> float:
+		return -z * grade
+	func water_depth(_x: float, _z: float) -> float:
+		return lake_depth
 var failures := PackedStringArray()
 
 func _initialize() -> void:
@@ -21,8 +27,9 @@ func _test() -> void:
 		car._setup_audio()
 	_test_controls(car)
 	car.reset_pose(250)
-	for i in 200:
-		car._advance(1.0/60.0,1.0,0.0,1)
+	for i in 300:
+		car.speed = 4.0
+		car._advance(1.0/60.0,0.0,0.0,1)
 		if cos(car.rotation.y) < -0.99: break
 	check(cos(car.rotation.y) < -0.99, "Full steering turns car around")
 	var turned_at := car.distance
@@ -34,11 +41,11 @@ func _test() -> void:
 		car._advance(1.0/60.0,1.0,0.0,0)
 	check(is_equal_approx(car.speed, Vehicle.MAX_SPEED), "Maximum speed")
 	check(is_equal_approx(car.position.z,-car.distance) and car.distance>200, "Travel coordinates")
-	check(absf(car.position.x)<=Vehicle.ROAD_LIMIT, "Road bounds")
+	check(absf(car.position.x) < 0.01, "Straight-line tracking")
 	var at_brake := car.distance
-	for i in 180:
+	for i in 210:
 		car._advance(1.0/60.0,0.0,1.0,0)
-	check(is_zero_approx(car.speed) and car.distance-at_brake<34, "Braking distance")
+	check(is_zero_approx(car.speed) and car.distance-at_brake > 40 and car.distance-at_brake < 52, "Dry emergency stopping distance from 115 km/h")
 	car.toggle_foot()
 	check(car.on_foot, "Exit")
 	for i in 180:
@@ -49,8 +56,8 @@ func _test() -> void:
 	for i in 3600:
 		car._walk(1.0/60.0,Vector2.RIGHT,true,false,false)
 	check(is_zero_approx(car._walk_pos.y), "Landing")
-	check(car._walk_pos.length()<65.01 and not car.toggle_foot(), "Walking range and boarding distance")
-	for i in 710:
+	check(car._walk_pos.length()>300 and not car.toggle_foot(), "Walking beyond shoulder and boarding distance")
+	for i in 3600:
 		car._walk(1.0/60.0,Vector2.LEFT,true,false,false)
 	check(car.toggle_foot() and not car.on_foot,"Return to car")
 	car.reset_pose(450)
@@ -61,7 +68,7 @@ func _test() -> void:
 	check(is_zero_approx(car.speed) and is_equal_approx(car.distance, parked), "Paused motion")
 	car.cockpit = true
 	car._update_camera(1.0,true)
-	check(not car._windows[0].visible and car._camera.position.z<0, "Cockpit visibility")
+	check(not car._windows[0].visible and car._camera.position.distance_to(Vector3(-0.44,1.49,0.12)) < 0.15, "Driver eye position")
 	car.night_lights(true)
 	check(car._lights[0].visible, "Headlights")
 	car.sync_passenger(1900.0, 17.0, -2.0)
@@ -105,6 +112,11 @@ func _test() -> void:
 	for i in 35:
 		car._walk(1.0/60.0,Vector2(1,-1),true,false,false)
 	check(car._walk_pos.x < 3.5 and car._walk_pos.z < -1.0,"Wall blocks and slides diagonal walker")
+	car.reset_pose(0.0)
+	car.rotation.y = -PI/2
+	for i in 120:
+		car._advance(1.0/60,1,0,0)
+	check(car.position.x > 0.3 and car.position.x < 1.5 and car.speed < 0.2,"Bumper stops at wall (x=%f, v=%f)" % [car.position.x,car.speed])
 	wall.free()
 	for music in [false,true]:
 		var stream := car._make_sound(music)
@@ -129,11 +141,11 @@ func test_route_motion(car: Vehicle) -> void:
 	car.position.x = j.car_x
 	car.rotation.y = j.car_heading
 	car.restore_legacy_route(j.segment_id)
-	check(car.route_pose().edge_id == "camp" and car.position.distance_to(Vector3(25,0,-115)) < 0.1
+	check(car.route_pose().edge_id == "camp" and car.position.distance_to(Vector3(250,0,-1150)) < 0.1
 		and is_equal_approx(car.rotation.y, -0.3) and j.trunk_fuel == 25 and j.camp_stories["camp:107:0"] == 2,
 		"Migrate v0.2.0 camp position, heading, cargo and conversation")
 	var curve: Curve3D = road.graph.curves["shelter/8"]
-	var arc := 8.0
+	var arc := curve.get_baked_length() * 0.55
 	var tangent := car._tangent(curve, arc)
 	car.apply_route_pose({"edge_id":"shelter/8", "arc_m":arc, "direction":1,
 		"lateral_m":0.0, "heading":atan2(-tangent.x,-tangent.z)})
@@ -158,13 +170,13 @@ func test_route_motion(car: Vehicle) -> void:
 			j.travel(moved, car.traveled_length)
 		if gear == 1:
 			check(car.route_pose().arc_m > arc + 22 and car.distance < -curve.sample_baked(arc).z,
-				"Independent branch advances in arc while highway coordinate decreases")
+				"Independent branch advances in arc while highway coordinate decreases (arc=%f, distance=%f from %f, edge=%s)" % [car.route_pose().arc_m,car.distance,-curve.sample_baked(arc).z,car.route_pose().edge_id])
 	check(absf(car.route_pose().arc_m - arc) < 1 and car.route_pose().direction == 1,
 		"Reverse gear retraces arc while vehicle keeps facing B")
 	check(measured > 45 and is_equal_approx(j.odometer - initial_odometer, measured)
 		and is_equal_approx(initial_fuel - j.fuel, measured * Journey.FUEL_RATE)
-		and is_equal_approx(initial_oil - j.oil, measured * 0.009)
-		and is_equal_approx(initial_tires - j.tires, measured * 0.011), "Curve and reverse odometer, fuel and wear")
+		and is_equal_approx(initial_oil - j.oil, measured * Journey.OIL_RATE)
+		and is_equal_approx(initial_tires - j.tires, measured * Journey.TIRE_RATE), "Curve and reverse odometer, fuel and wear")
 	j.route_pose = car.route_pose()
 	j.record_stop_visit("lookout:107:8")
 	var slot := "user://roadward_route_pose_%d.json" % OS.get_process_id()
@@ -207,6 +219,37 @@ func test_route_motion(car: Vehicle) -> void:
 		car._advance(1.0/60,0,0,0)
 	check(car.route_pose().edge_id == "approach" and car.route_pose().arc_m > 22,
 		"Intersecting geometry without a node cannot transfer vehicle")
+	car.reset_pose(150)
+	car.rotation.y = -PI/2
+	for i in 720:
+		car._advance(1.0/60,1,0,0)
+	check(car.position.x > 100 and car._road_distance > 20 and car.speed < Vehicle.MAX_SPEED * 0.70,
+		"Car can leave the asphalt and sustain a reduced cross-country speed (x=%f, offset=%f, v=%f)" % [car.position.x,car._road_distance,car.speed])
+	var wild_pose := car.route_pose()
+	var wild_position := car.position
+	car.reset_pose(0)
+	car.apply_route_pose(wild_pose)
+	check(car.position.distance_to(wild_position) < 0.01,"Restore off-road location")
+	car.reset_pose(150)
+	car.speed = 8.0
+	for i in 60:
+		car._advance(1.0/60,0,0,0)
+	var coast := car.speed
+	road.grade = 0.18
+	car.reset_pose(150)
+	car.speed = 8.0
+	for i in 60:
+		car._advance(1.0/60,0,0,0)
+	check(car.speed < coast - 1.0 and car._body.rotation.x > 0.12 and car.position.y > 27,
+		"Grade slows the car and pitches the chassis uphill")
+	road.lake_depth = 1.2
+	var lake_position := car.position
+	for i in 240:
+		car._advance(1.0/60,1,0,0)
+	check(car.speed == 0 and car.position.distance_to(lake_position) > 0.1,"Flooded vehicle coasts to a stop below waterline")
+	var settled := car.position
+	car._advance(1.0/60,1,0,0)
+	check(car.position.is_equal_approx(settled),"Flooded engine cannot restart underwater")
 	car.road_world = null
 	road.free()
 
@@ -261,8 +304,8 @@ func _test_controls(car: Vehicle) -> void:
 	check(car.distance < 251.0 and is_equal_approx(car.speed,-Vehicle.REVERSE_SPEED), "Reverse to missed stop via LT")
 	car.distance = 0.04
 	var last_step := car.drive(0.1,true)
-	check(is_equal_approx(last_step,-0.04) and car.distance == 0.0 and car.speed == 0.0, "Reverse clamps distance and signed step")
-	check(car.drive(0.1,true) == 0.0, "Reverse cannot leave start")
+	check(is_equal_approx(last_step,-0.04) and car.distance == 0.0 and car.position.z > 0, "Reverse continues south of the starting station")
+	check(car.drive(0.1,true) == 0.0 and car.traveled_length > 0.0, "Odometer counts travel beyond the highway origin")
 	_axis(JOY_AXIS_TRIGGER_LEFT, 0.0)
 	car.distance = 30.0
 	_physical_key(KEY_S,true)
@@ -304,7 +347,7 @@ func _test_controls(car: Vehicle) -> void:
 	car._update_camera(0.1,true)
 	check(not is_equal_approx(shake_y,car._camera.position.y),"Disable camera shake")
 	car.toggle_foot()
-	for i in 15: car.drive(0.1,true)
+	for i in 22: car.drive(0.1,true)
 	check(car.on_foot, "Finish braking before walking")
 	_axis(JOY_AXIS_LEFT_Y,-0.1)
 	var before := car._walk_pos

@@ -33,7 +33,7 @@ func _initialize() -> void:
 	j.act("talk")
 	for i in range(5):
 		check(j.destination == i + 1, "Quest destination %d" % i)
-		j.travel(250)
+		j.travel(j.STOP)
 		j.act("explore")
 		if i == 0:
 			j.act("adopt")
@@ -54,7 +54,7 @@ func _initialize() -> void:
 	check(j.tokens == 4 and j.collection_text("badges").contains("Световой меч"), "Token exchange and display")
 	check(j.collection_text("memories").contains("Позывной") and j.collection_text("records").contains("Степь"), "Memory and CD lists")
 	j.act("take_parcel")
-	j.travel(500)
+	j.travel(2 * j.STOP)
 	j.act("drop_parcel")
 	check(j.parcel_destination == -1 and j.tokens == 5 and not j.actions().has("take_parcel"), "Endless mail delivery")
 	j.act("branch")
@@ -64,7 +64,7 @@ func _initialize() -> void:
 	j.act("service")
 	check(j.dirt == 0.0 and j.paint_index == 1 and j.oil == 100.0 and j.tires == 100.0, "Vehicle upkeep")
 	var before_drive := j.distance
-	var used := j.travel(100000.0)
+	var used := j.travel(j.remaining_range() + 100.0)
 	check(j.fuel < 0.01 and is_equal_approx(j.distance, before_drive + used), "Distance limited by fuel")
 	check(is_zero_approx(j.travel(4.0)), "Stalled car")
 	j.act("rescue")
@@ -111,11 +111,11 @@ func _initialize() -> void:
 	check(j.energy == 100.0 and j.water == 2, "Mint tea from dashboard plant")
 	for i in range(8):
 		j.act("photo")
-		j.travel(250)
+		j.travel(j.STOP)
 	check(j.collection_pages("photos") == 2 and j.collection_text("photos", 1).split("\n").size() == 2 and j.collection_text("photos", 99).contains("№7"), "Bounded photo album pages")
 	test_roadside()
-	j.distance = 250
-	j.camp_distance = 250
+	j.distance = j.STOP
+	j.camp_distance = j.STOP
 	for edge: String in ["camp", "road/2", "shelter/8"]:
 		j.route_pose = {"edge_id": edge}
 		check(not j.at_stop() and not j._at_camp() and not j.actions().has("explore"),
@@ -127,19 +127,19 @@ func _initialize() -> void:
 
 func test_roadside() -> void:
 	var j := Journey.new()
-	j.travel(250)
+	j.travel(j.STOP)
 	check(j.event_kind() == "barter" and not j.actions().has("barter"), "Trader requires a meal")
 	j.act("cook")
 	var fuel_before := j.fuel
 	j.act("barter")
 	check(j.fuel == minf(100.0, fuel_before + 25.0) and j.meals == 0 and j.event_hint().is_empty(), "Barter resolved exactly once")
-	j.travel(250)
+	j.travel(j.STOP)
 	var water_before := j.water
 	var before := j.elapsed
 	check(j.event_kind() == "weather" and j.speed_factor() < 1 and j.journal_text().contains("Дождь"), "Weather slows approach with journal hint")
 	j.act("shelter")
 	check(j.water == water_before + 1 and j.elapsed == before + 0.5 and j.speed_factor() == 1, "Rain shelter refills water and clears hazard")
-	j.travel(250)
+	j.travel(j.STOP)
 	j.act("cast_fishing")
 	check(j.journal_text().contains("круги"), "Fishing depth sign")
 	j.act("reel_deep")
@@ -151,19 +151,19 @@ func test_roadside() -> void:
 	var food_before := restored.food
 	restored.act("reel_surface")
 	check(restored.food == food_before + 2 and not restored.actions().has("cast_fishing"), "Fish once per spot")
-	restored.travel(-250)
+	restored.travel(-restored.STOP)
 	check(restored.event_kind().is_empty(), "Resolved weather persisted")
-	j.travel(250)
+	j.travel(j.STOP)
 	check(j.fishing_spot.is_empty() and j.event_kind() == "breakdown", "Leaving fishing and finding driver")
 	var coins_before := j.coins
 	j.act("help_driver")
 	check(j.reputation == 1 and j.parts == 0 and j.coins == coins_before + 6, "Repair stranded driver")
 	j.act("forage")
 	check(not j.actions().has("forage") and j.gathered.has("0/4"), "One edible plant harvest per location")
-	j.travel(250)
+	j.travel(j.STOP)
 	j.act("call_driver")
 	check(j.reputation == 2 and j.parts == 0 and j.event_kind().is_empty(), "Call for help without a part")
-	j.travel(500)
+	j.travel(2 * j.STOP)
 	check(j.event_kind() == "crossing" and j.speed_factor() < 1, "Animal crossing")
 	before = j.elapsed
 	j.act("yield_herd")

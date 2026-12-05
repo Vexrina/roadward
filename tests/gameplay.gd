@@ -33,7 +33,25 @@ func _run() -> void:
 	check(game.playing, "Start button failed")
 	await station_trip(game)
 	game.start_trip(false)
-	game.show_page("actions")
+	var inventory_key := InputEventKey.new()
+	inventory_key.pressed = true
+	inventory_key.physical_keycode = KEY_TAB
+	game._input(inventory_key)
+	check(game.page == "inventory" and game.pack_text().contains(str(game.journey.water)), "Tab opens backpack")
+	check(not game.menu_actions().has("explore"), "Bulk looting is disabled")
+	game.journey.hydration = 45
+	var bottles: int = game.journey.water
+	game.take_action("drink")
+	check(game.journey.water == bottles-1 and game.journey.hydration == 95, "Drink carried water")
+	game._input(inventory_key)
+	var lake: Vector2 = game.world._lake_for(Vector2i.ZERO)
+	game.car.position = Vector3(lake.x,game.world.ground_height(lake.x,lake.y),lake.y)
+	game.update_location()
+	game._input(inventory_key)
+	check(game.object_actions("backpack").has("rescue"), "Submerged car can radio for help with a full tank")
+	game.take_action("rescue")
+	game._input(inventory_key)
+	check(not game.journey.vehicle_stranded and game.car.position.length() < 1, "Recover car from lake")
 	check(game.journey.actions().has("talk"), "Missing starting NPC")
 	game.journey.act("talk")
 	game.journey.travel(250)
@@ -112,7 +130,7 @@ func station_trip(game) -> void:
 	var car = game.car
 	var trip = game.journey
 	# Approach the next station along the shoulder and brake from cruising speed.
-	trip.distance = 1243
+	trip.distance = 0
 	car.reset_pose(trip.distance)
 	car.position.x = 4
 	car.speed = 16
@@ -121,7 +139,8 @@ func station_trip(game) -> void:
 	check(car.on_foot and car.speed == 0, "One E brakes and exits")
 	await physics_frame
 	await physics_frame
-	var pump := Vector3(9,1.2,-1252.2)
+	car.position.z = 0
+	var pump := Vector3(9,1.2,-2.2)
 	aim(game,pump + Vector3(-2,-1.2,0),pump)
 	check(game.Station.target(car,trip) == "pump","Pump in reach")
 	var balance: int = trip.coins
@@ -139,7 +158,7 @@ func station_trip(game) -> void:
 	press_e(game)
 	check(game.Station.target(car,trip) == "far" and trip.coins == balance and trip.fuel == 30,"Hose range")
 	car.position.x = 4
-	var counter := Vector3(12.37,1.3,-1248.3)
+	var counter := Vector3(12.37,1.3,1.7)
 	aim(game,counter + Vector3(-1.6,-1.3,0),counter)
 	trip.coins = 0
 	press_e(game)
@@ -187,6 +206,6 @@ func station_trip(game) -> void:
 	aim(game,car.position + Vector3(2.2,0,0),car.position + Vector3(0,1.1,0))
 	var fuel_before: float = trip.fuel
 	press_e(game)
-	check(is_equal_approx(trip.fuel,fuel_before+25) and trip.held_fuel == 0,"Pour at car")
+	check(is_equal_approx(trip.fuel,minf(100,fuel_before+25)) and is_equal_approx(trip.held_fuel,maxf(0,fuel_before-75)),"Pour at car")
 	for suffix in ["",".bak"]:
 		DirAccess.remove_absolute(trip.slot + suffix)

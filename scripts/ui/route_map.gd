@@ -17,7 +17,7 @@ var _edge := ""
 var _visits := {}
 var _camp_known := false
 var _pan := Vector2.ZERO
-var _scale := 0.35
+var _scale := 0.045
 var _route_home := {}
 # Expand from both ends of the camp road only as far as the driver has travelled.
 var _frontier: Array[String] = []
@@ -33,7 +33,7 @@ func set_route(roads: RefCounted, car: Vector3, heading: float, edge_id: String,
 	var rebuild: bool = graph != roads or _graph_size != roads.curves.size()
 	var route_changed := rebuild or _camp_known != camp_known or _edge != edge_id
 	if graph != roads:
-		if absf(car.z)<250: _pan = Vector2(0,-140)
+		if absf(car.z)<2500: _pan = Vector2(0,-650)
 	if rebuild:
 		_graph_size = roads.curves.size()
 		_frontier.clear()
@@ -115,7 +115,7 @@ func _gui_input(event: InputEvent) -> void:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			_scale = minf(1.6, _scale * 1.3)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			_scale = maxf(0.08, _scale / 1.3)
+			_scale = maxf(0.008, _scale / 1.3)
 		elif event.double_click and event.button_index == MOUSE_BUTTON_LEFT:
 			_pan = Vector2.ZERO
 		else:
@@ -194,7 +194,7 @@ func _draw() -> void:
 		var forward := Vector2(-sin(_heading), -cos(_heading))
 		_arrow(marker, forward, 11, INK)
 		_arrow(marker, forward, 8, CAR)
-	var scale_m := 50 if _scale >= 0.45 else 100
+	var scale_m := 50 if _scale >= 0.45 else (100 if _scale > 0.1 else 1000)
 	var rule := Vector2(9, area.end.y - 7)
 	var end := rule + Vector2(scale_m * _scale, 0)
 	draw_line(rule, end, PAPER, 1)

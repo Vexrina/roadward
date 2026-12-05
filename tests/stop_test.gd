@@ -27,6 +27,36 @@ func _run() -> void:
 	root.add_child(car)
 	var journey := Journey.new()
 	journey.new_game(false)
+	world.trip = journey
+	await physics_frame
+	await physics_frame
+	var physics := car.get_world_3d().direct_space_state
+	var entrance := PhysicsRayQueryParameters3D.create(Vector3(11.5,0.88,-1.62), Vector3(15,0.88,-1.62),2)
+	require(physics.intersect_ray(entrance).is_empty(),"Station doorway gives access to the interior")
+	entrance.from = Vector3(11.5,0.88,-3.3)
+	entrance.to = Vector3(15,0.88,-3.3)
+	require(not physics.intersect_ray(entrance).is_empty(),"Wall beside the entrance remains solid")
+	var pickup_key := ""
+	for item in get_nodes_in_group("roadward_pickups"):
+		if item.item != "food" or item.legacy_key != "0/0": continue
+		car._camera.global_position = item.global_position+Vector3(-1.3,0.75,0)
+		car._camera.look_at(item.global_position)
+		var selected = Station.select(car,journey)
+		if require(selected != null and selected.action == "pickup", "Interior food can be picked up by aiming at the can"):
+			var previous := journey.food
+			selected.interact()
+			selected.interact()
+			require(journey.food == previous+1 and not item.visible and item.collision_layer == 0,"Each physical supply is claimed exactly once")
+			pickup_key = item.key
+		break
+	require(not pickup_key.is_empty(),"Food exists in the starting station")
+	for target in get_nodes_in_group("roadward_interactable"):
+		if target.kind != "traveler": continue
+		var resident = target.get_parent().get_parent()
+		var before: Vector3 = resident.position
+		for i in 240: resident._physics_process(1.0/60)
+		require(before.distance_to(resident.position)>0.5,"Resident walks between activity points with the conversation target")
+		break
 	var traveler := Node3D.new()
 	root.add_child(traveler)
 	var speaker = Station.bind_target(traveler, "traveler", car, journey)
@@ -40,7 +70,8 @@ func _run() -> void:
 	var id := "lookout:%d:8" % SEED
 	var edge := world.graph.stop_edge(id)
 	var point: Vector3 = world.graph.stops[id]
-	world.update_world(-point.z, 0, 9.0)
+	point.y = world.ground_height(point.x,point.z)
+	world.update_world(-point.z, 0, 9.0, point.x)
 	car.position = point + Vector3(6,0,2)
 	car.on_foot = true
 	car._camera.global_position = point + Vector3(0,1.6,2.4)
@@ -56,9 +87,11 @@ func _run() -> void:
 		book.interact()
 		require(journey.stop_visits.get(id) == 1 and book.feedback.contains("странице"), "Rereading the book does not add a visit")
 		world.update_world(0,0,9.0)
+		for item in get_nodes_in_group("roadward_pickups"):
+			if item.key == pickup_key: require(not item.visible and item.collision_layer == 0,"Claimed supplies stay gone after streaming")
 		journey.signed_stop_id = ""
 		await process_frame
-		world.update_world(-point.z,0,9.0)
+		world.update_world(-point.z,0,9.0,point.x)
 		await physics_frame
 		await physics_frame
 		book = Station.select(car, journey)

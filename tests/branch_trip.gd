@@ -1,7 +1,6 @@
 extends "res://tests/camp_drive.gd"
 
 const SEED := 107
-var history: Array[String] = []
 
 func key(code: Key) -> void:
 	var event := InputEventKey.new()
@@ -9,52 +8,9 @@ func key(code: Key) -> void:
 	event.pressed = true
 	game._input(event)
 
-# Follow the same baked road lines as the map. Only game controls move the car.
-# Each leg can run backwards along its curves, independently of gearbox choice.
-func follow(ids: Array, from_arc: float, to_arc: float, backwards := false, reverse_gear := false) -> bool:
-	var graph = game.world.graph
-	var index := 0
-	var gear := -1.0 if reverse_gear else 1.0
-	var sign_arc := -1.0 if backwards else 1.0
-	var observed: Array = []
-	for tick in 48000:
-		var id: String = ids[index]
-		var curve: Curve3D = graph.curves[id]
-		var arc := curve.get_closest_offset(car.position)
-		var end := to_arc if index == ids.size()-1 else (0.0 if backwards else curve.get_baked_length())
-		var left := (end-arc)*sign_arc
-		var ahead := clampf(absf(car.speed)*0.45+3,4,9)
-		var target := curve.sample_baked(clampf(arc+ahead*sign_arc,0,curve.get_baked_length()))
-		if index+1 < ids.size() and left < ahead:
-			var next: Curve3D = graph.curves[ids[index+1]]
-			target = next.sample_baked(next.get_baked_length()-(ahead-left) if backwards else ahead-left)
-			if left < 0.8:
-				index += 1
-		var delta: Vector3 = (target-car.position)*gear
-		var steer := -angle_difference(car.rotation.y,atan2(-delta.x,-delta.z))*gear*2
-		control("rw_left",-steer)
-		control("rw_right",steer)
-		var stopping: bool = id == ids[-1] and left < car.speed*car.speed/32+0.35
-		brake(stopping or absf(car.speed)>13)
-		control("rw_gas",1 if gear>0 and not stopping else 0)
-		control("rw_brake",1 if gear<0 and not stopping else 0)
-		game._physics_process(1.0/60)
-		var actual: String = game.journey.segment_id
-		if actual not in observed: observed.append(actual)
-		if history.is_empty() or history[-1] != actual: history.append(actual)
-		if tick%60 == 0: await process_frame
-		if stopping and absf(car.speed)<0.05: break
-		if tick%600 == 599 and (car.position.distance_to(target)>20 or game.journey.fuel<=0): break
-	for action in ["rw_left","rw_right","rw_gas","rw_brake"]: control(action,0)
-	brake(false)
-	var last: Curve3D = graph.curves[ids[-1]]
-	print("Leg ",ids," observed=",observed," pose=",car.route_pose()," fuel=",game.journey.fuel)
-	for id in ids:
-		if not require(id in observed,"Missed road "+str(id)): return false
-	return require(car.position.distance_to(last.sample_baked(to_arc))<4 and absf(car.speed)<0.2,"Park at end of leg")
-
 func sign_book(stop_id: String) -> bool:
 	var point: Vector3 = game.world.graph.stops[stop_id]
+	point.y = game.world.ground_height(point.x,point.z)
 	press_e()
 	var beside: Vector3 = point.direction_to(car.position)
 	await walk_to(point + beside*2)

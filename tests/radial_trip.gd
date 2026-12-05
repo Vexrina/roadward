@@ -8,7 +8,9 @@ func scenario() -> void:
 	if not require(graph.ensure_edge(edge),"Southern road available at station"): return
 	var id: String = graph.edge_stops[edge][0]
 	var point: Vector3 = graph.stops[id]
+	point.y = game.world.ground_height(point.x,point.z)
 	var arc: float = graph.curves[edge].get_closest_offset(point)
+	game.journey.meals = 1
 	if not await follow(["south/station",edge],0,arc,false,true): return
 	press_e()
 	if car.to_local(point).x<0:
@@ -19,7 +21,6 @@ func scenario() -> void:
 	press_e()
 	if not require(game.page=="actions" and game.journey.current_stop_id==id,"E opens the southern encounter"): return
 	var kind: String = game.journey.event_kind()
-	if kind=="barter" and game.journey.meals==0: game.take_action("cook")
 	var action: String = {"barter":"barter","breakdown":"call_driver","crossing":"yield_herd"}[kind]
 	if not require(game.menu_actions().has(action),"Encounter offers matching action"): return
 	game.take_action(action)

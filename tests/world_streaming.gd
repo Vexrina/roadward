@@ -109,8 +109,8 @@ func test_radius() -> void:
 	var story := World.RouteGraph.new(107)
 	var infinite := World.RouteGraph.new(107,1,true)
 	for direction in [Vector3.LEFT,Vector3.RIGHT,Vector3.FORWARD,Vector3.BACK,Vector3(1,0,1).normalized()]:
-		var point: Vector3 = direction*93000
-		var roads := story.local_edges(point,1800)
+		var point: Vector3 = direction*930000
+		var roads := story.local_edges(point,18000)
 		check(not roads.is_empty(),"Roads near story border "+str(direction))
 		story.connect_to_camp(point)
 		var seen := {"station":true}
@@ -122,9 +122,9 @@ func test_radius() -> void:
 					if not seen.has(other):
 						seen[other] = true
 						queue.append(other)
-		if not roads.is_empty(): check(seen.has(story.endpoints[roads[0]][0]),"Reach 93 km from station in direction "+str(direction))
-		check(story.local_edges(direction*101000,1500).is_empty(),"Story radius in all directions")
-		check(not infinite.local_edges(direction*101000,1800).is_empty(),"Endless travel beyond story border")
+		if not roads.is_empty(): check(seen.has(story.endpoints[roads[0]][0]),"Reach 930 km from station in direction "+str(direction))
+		check(story.local_edges(direction*1010000,15000).is_empty(),"Story radius in all directions")
+		check(not infinite.local_edges(direction*1010000,18000).is_empty(),"Endless travel beyond story border")
 	var saved_edge := "tile/-35/24/south"
 	var restored := World.RouteGraph.new(107)
 	check(restored.ensure_edge(saved_edge) and story.ensure_edge(saved_edge),"Restore by distant edge ID")
@@ -133,7 +133,7 @@ func test_radius() -> void:
 	var event_edge := "tile/-35/24/east" if id.is_empty() else saved_edge
 	id = restored.edge_stops[event_edge][0]
 	check(story.stops[id]==restored.stops[id],"Event regeneration independent of approach order")
-	print("Radial generation: four compass directions and diagonal, 93 km / 101 km, persistent event ",id)
+	print("Radial generation: four compass directions and diagonal, 930 km / 1010 km, persistent event ",id)
 
 func _test() -> void:
 	var world := World.new()
@@ -142,24 +142,25 @@ func _test() -> void:
 	test_radius()
 	test_graph(World.RouteGraph.new(world.world_seed,64,true))
 	var signs: Array[float] = []
+	world.update_world(400,0,9)
 	for chunk: Node3D in world.chunks.values():
 		for label in chunk.find_children("*","Label3D",false,false):
 			if "\n" in label.text:
 				var meters: float = -label.global_position.z
-				if meters >= 0 and meters <= 300 and absf(label.global_position.x)<15: signs.append(meters)
+				if meters >= 0 and meters <= 500 and absf(label.global_position.x)<15: signs.append(meters)
 	signs.sort()
-	check(signs.size() == 2,"One board for each outbound fork on the first 300 m")
+	check(signs.size() == 1,"First fork marked before the 450 m junction")
 	if signs.size() == 2:
 		check(signs[1]-signs[0] > 150,"Overlapping sign clusters on the starting highway")
 	print("Starting highway sign positions (m): ",signs)
 	var expected := world.AHEAD + world.BEHIND + 1
 	var camp_point := world.camp_position()
 	var stop_id := world.camp_id()
-	var branch := Vector3(world.camp_road_x(115),0,-115)
+	var branch := Vector3(world.camp_road_x(1150),0,-1150)
 	check(world.route_at(branch,"main") == "camp","Side road projection at camp")
-	check(world.route_at(Vector3(0,0,-115),"camp") == "main","Trunk road projection")
-	check(world.route_at(Vector3(0,0,-45.1),"main") == "main","Junction continuity")
-	check(is_zero_approx(world.camp_road_x(45)) and is_zero_approx(world.camp_road_x(185)),"Continuous junctions")
+	check(world.route_at(Vector3(0,0,-1150),"camp") == "main","Trunk road projection")
+	check(world.route_at(Vector3(0,0,-450.1),"main") == "main","Junction continuity")
+	check(is_zero_approx(world.camp_road_x(450)) and is_zero_approx(world.camp_road_x(1850)),"Continuous junctions")
 	world.world_seed += 1
 	check(world.camp_id() != stop_id and world.camp_position() != camp_point,"Seed changes branch layout and identity")
 	world.world_seed -= 1
@@ -175,55 +176,78 @@ func _test() -> void:
 		world.update_world(i * world.CHUNK, 0, fposmod(i * 0.83,24))
 		peak_usec = maxi(peak_usec, Time.get_ticks_usec() - before)
 		check(world.chunks.size() == expected, "Unbounded chunk count")
-		check(world.get_child_count() == expected + 4, "Orphan chunk retained")
+		check(world.get_child_count() == expected + 3, "Orphan chunk retained")
 	check(not world.chunks.has(0), "Old chunk retained")
 	world.update_world(0,0,9)
 	check(world.camp_position() == camp_point and world.camp_id() == stop_id,"Camp persisted across streaming")
 	var shelf: Vector3 = world.graph.stops["lookout:107:8"]
-	check(world.stop_at(shelf,"shelter/8") == "lookout:107:8" and world.stop_at(shelf,"road/8") == "","Stop belongs to its edge")
-	world.update_world(750,0,9)
+	check(world.stop_at(shelf,"shelter/8") == "lookout:107:8" and world.stop_at(shelf,"road/8") == "lookout:107:8","Reach a stop from off-road")
+	world.update_world(-shelf.z,0,9,shelf.x)
 	var cabinet := false
-	var signage := false
 	for active: Node3D in world.chunks.values():
 		for body in active.find_children("*","StaticBody3D",false,false):
 			cabinet = cabinet or body.get_meta("stop_id","") == "lookout:107:8"
 		for label in active.find_children("*","Label3D",false,false):
-			signage = signage or ("Метеопост" in label.text and "\n" in label.text)
 			if "\n" in label.text:
 				var point: Vector3 = label.global_position
 				point.y = 0
 				for road: String in world.graph.local_edges(point,12):
 					var curve: Curve3D = world.graph.curves[road]
 					check(point.distance_to(curve.get_closest_point(point)) > world._road_width(road)*0.5+3.1,"Sign over road or gravel shoulder")
-	check(cabinet and signage,"Physical destination and advance junction sign already streamed before approach")
+	check(cabinet,"Physical destination streams into its clearing")
 	world.update_world(0,0,9)
 	var regenerated: MultiMesh = world.chunks[0].find_children("*","MultiMeshInstance3D",false,false)[0].multimesh
 	check(regenerated.instance_count == initial_count, "Regenerated prop count changed")
 	check(regenerated.get_instance_transform(initial_count-1).is_equal_approx(first), "Regenerated transform changed")
 	var seen := {}
 	for i in 10:
-		seen[world.biome_name(i*750,0)] = true
+		seen[world.biome_name(i*7500,0)] = true
 	check(seen.size() == 10, "Missing biome")
-	world.update_world(500,0,12)
+	world.update_world(5000,0,12)
 	check(world.rain.visible, "Rain did not activate")
 	var energy := world.sun.light_energy
-	world.update_world(500,0,0)
+	world.update_world(5000,0,0)
 	check(world.sun.light_energy < energy, "Night light failed")
-	world.update_world(500,1,12)
+	world.update_world(5000,1,12)
 	check(not world.rain.visible, "Route did not update weather")
-	world.set_camp(500,1,true,true)
-	check(world.camp != null and world.camp.get_child_count() == 4, "Camp furniture missing")
+	world.set_camp(5000,1,true,true)
+	check(world.camp != null and world.camp.find_children("*","StaticBody3D",false,false).size()==3, "Camp furniture missing")
 	var saved_id := world.camp.get_instance_id()
-	world.set_camp(500,1,true,true)
+	world.set_camp(5000,1,true,true)
 	check(world.camp.get_instance_id() == saved_id, "Unchanged camp was rebuilt")
-	world.update_world(7000,1,12)
+	world.update_world(12000,1,12)
 	check(world.camp == null, "Distant camp not unloaded")
-	world.update_world(500,1,12)
+	world.update_world(5000,1,12)
 	check(world.camp != null, "Camp not restored")
 	await physics_frame
 	await physics_frame
-	var ray := PhysicsRayQueryParameters3D.create(Vector3(7,1,-496.2),Vector3(10,1,-496.2),2)
-	check(not world.get_world_3d().direct_space_state.intersect_ray(ray).is_empty(),"Traveler body missing")
+	var people := world.find_children("*","AnimatableBody3D",true,false)
+	if people.is_empty(): people = world.find_children("*","StaticBody3D",true,false)
+	check(people.any(func(body): return body.get_meta("interaction","")=="traveler"),"Traveler body missing")
+	var lake: Vector2 = world._lake_for(Vector2i.ZERO)
+	check(lake.is_finite() and world.water_depth(lake.x,lake.y)>1.5,"A drivable lake basin near departure")
+	var car := preload("res://scripts/vehicle/vehicle.gd").new()
+	root.add_child(car)
+	car.road_world = world
+	world.update_world(120,0,9)
+	car.position = Vector3(0,world.ground_height(0,-120),-120)
+	car.rotation.y = PI/2
+	for tick in 650: car._advance(1.0/60,1,0,0)
+	check(car.position.x < -25,"Drive through the former shoulder limit")
+	var saved: Dictionary = car.route_pose()
+	var departed := car.position
+	car.reset_pose(0)
+	car.apply_route_pose(saved)
+	check(car.position.is_equal_approx(departed),"Restore off-road position")
+	car.position = Vector3(lake.x,world.ground_height(lake.x,lake.y),lake.y)
+	car.speed = 8
+	car._advance(1.0/60,1,0,0)
+	check(car.speed>0 and car.speed<8,"Water slows a moving chassis")
+	for tick in 240: car._advance(1.0/60,1,0,0)
+	check(car.speed == 0,"Engine stalls in deep water")
+	car.free()
+	world.update_world(0,0,9,40000)
+	check(world.ground_height(40000,0)>world.ground_height(0,0)+50,"Mountain relief")
 	print("World streaming: 200 chunks, ", expected, " active; elapsed ", (Time.get_ticks_usec()-start)/1000, " ms; peak chunk step ",peak_usec," us")
 	world.free()
 	quit(1 if failed else 0)

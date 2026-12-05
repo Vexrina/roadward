@@ -1,9 +1,12 @@
 extends RefCounted
 
 const Road := preload("res://scripts/world/world.gd")
-const STOP := 250.0
+const STOP := 2500.0
 const NEAR := 26.0
-const FUEL_RATE := 0.024
+# Percentage points per metre. A full tank covers 125 km on a serviced engine.
+const FUEL_RATE := 0.0008
+const OIL_RATE := 0.00028
+const TIRE_RATE := 0.00036
 const PEOPLE := ["Вера, почтальон", "Макар, механик", "Ася, фотограф", "Лев, музыкант", "Нина, радистка"]
 const REQUESTS := [
 	"Письмо промокло, но адрес цел. Отвези его на следующую стоянку.",
@@ -36,6 +39,9 @@ var signed_stop_id := ""
 var odometer := 0.0
 var route_seed := 107
 var segment_id := "main"
+var vehicle_stranded := false
+# -2 uses the vehicle pose, -1 means the walker is outside any highway stop.
+var walking_station := -2
 var current_stop_id := ""
 var car_x := 0.0
 var car_heading := 0.0
@@ -87,7 +93,7 @@ var chapter := 0
 var destination := -1
 var arrived := false
 var route_choices: Dictionary = {}
-var save_version := 1
+var save_version := 2
 var interior_level := 0
 var parcel_destination := -1
 var parcel_origin := -1
@@ -173,6 +179,7 @@ func new_game(is_endless: bool) -> void:
 	endless = is_endless
 
 func stop_number() -> int:
+	if walking_station >= 0: return walking_station
 	return roundi(distance / STOP)
 
 func record_stop_visit(id: String) -> int:
@@ -185,12 +192,14 @@ func record_stop_visit(id: String) -> int:
 
 func _on_highway() -> bool:
 	var edge := str(route_pose.get("edge_id", "main"))
-	return edge in ["approach", "main"] or edge.begins_with("trunk/")
+	return route_pose.get("road_distance",0.0) < NEAR and (edge in ["approach", "main"] or edge.begins_with("trunk/")) and route_pose.get("z",0) < NEAR
 
 func at_stop() -> bool:
+	if walking_station != -2: return walking_station >= 0
 	return _on_highway() and absf(distance - stop_number() * STOP) <= NEAR
 
 func _at_camp() -> bool:
+	if walking_station != -2: return walking_station >= 0 and walking_station * STOP == camp_distance and route == camp_route
 	return _on_highway() and route == camp_route and absf(distance - camp_distance) <= NEAR
 
 func _stop_key() -> String:
@@ -220,13 +229,13 @@ func travel(meters: float, path_length: float = -1.0) -> float:
 	if not fishing_spot.is_empty() and (not at_stop() or fishing_spot != _stop_key()):
 		fishing_spot = ""
 	fuel = maxf(0.0, fuel - length * rate)
-	oil = maxf(0.0, oil - length * 0.009)
-	tires = maxf(0.0, tires - length * 0.011)
-	dirt = minf(100.0, dirt + length * 0.02)
-	energy = maxf(0.0, energy - length * 0.014)
-	hydration = maxf(0.0, hydration - length * 0.035)
-	pet_energy = maxf(0.0, pet_energy - length * 0.02)
-	_advance_clock(length / 560.0)
+	oil = maxf(0.0, oil - length * OIL_RATE)
+	tires = maxf(0.0, tires - length * TIRE_RATE)
+	dirt = minf(100.0, dirt + length * 0.001)
+	energy = maxf(0.0, energy - length * 0.00055)
+	hydration = maxf(0.0, hydration - length * 0.0009)
+	pet_energy = maxf(0.0, pet_energy - length * 0.0007)
+	_advance_clock(length / 5600.0)
 	return moved
 
 func speed_factor() -> float:
@@ -354,7 +363,7 @@ func actions() -> Dictionary:
 		result.feed = "Покормить спутника"
 	if not records.is_empty():
 		result.music = "Переключить CD"
-	if fuel < 15.0 or energy < 10.0:
+	if vehicle_stranded or fuel < 15.0 or energy < 10.0:
 		result.rescue = "Вызвать помощь до лагеря"
 	return result
 
@@ -468,7 +477,7 @@ func act(action: String) -> String:
 			coins -= 3
 			food += 2
 			water += 2
-			return "В багажнике по две порции продуктов и воды."
+			return "В рюкзак добавлены две порции продуктов и две бутылки воды."
 		"buy_part":
 			coins -= 5
 			parts += 1
@@ -481,7 +490,7 @@ func act(action: String) -> String:
 		"take_parcel":
 			parcel_origin = stop_number()
 			parcel_destination = parcel_origin + 2
-			return "Посылка в багажнике. Получатель ждёт со стоянки №%d." % parcel_destination
+			return "Посылка в рюкзаке. Получатель ждёт со стоянки №%d." % parcel_destination
 		"drop_parcel":
 			parcel_origin = stop_number()
 			parcel_destination = -1
@@ -683,13 +692,20 @@ func load_game(path: String = PERSIST_PATH) -> bool:
 			stop_visits = data.get("stop_visits", {})
 			signed_stop_id = data.get("signed_stop_id", "")
 			odometer = data.get("odometer", data.distance)
+			if save_version == 1:
+				distance *= Road.RouteGraph.LAYOUT_SCALE
+				camp_distance *= Road.RouteGraph.LAYOUT_SCALE
+				car_x *= Road.RouteGraph.LAYOUT_SCALE
+				if not route_pose.is_empty():
+					route_pose.arc_m *= Road.RouteGraph.LAYOUT_SCALE
+				save_version = 2
 			current_stop_id = ""
 			hydration = data.get("hydration", 100.0)
 			return true
 	return false
 
 func _valid_save(data: Variant) -> bool:
-	if not data is Dictionary or data.get("save_version") != 1:
+	if not data is Dictionary or (data.get("save_version") != 1 and data.get("save_version") != 2):
 		return false
 	for field in SAVE_FIELDS:
 		if not data.has(field):
@@ -744,6 +760,11 @@ func _valid_save(data: Variant) -> bool:
 			return false
 		for key in ["arc_m", "lateral_m", "heading"]:
 			if typeof(pose.get(key)) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(pose[key]):
+				return false
+		if pose.has("x") != pose.has("z"):
+			return false
+		for coord in ["x","z","road_distance"]:
+			if pose.has(coord) and (typeof(pose[coord]) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(pose[coord])):
 				return false
 		if pose.arc_m < 0:
 			return false

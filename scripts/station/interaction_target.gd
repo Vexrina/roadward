@@ -67,6 +67,7 @@ func _ready() -> void:
 	add_to_group("roadward_interactable")
 
 func interaction_prompt() -> String:
+	if action == "pickup": return get_parent().label(journey) + " · E — подобрать"
 	if action=="encounter": return car.road_world.graph.stop_name(stop_id)+" · E — осмотреться"
 	if action == "visit_stop":
 		if journey.signed_stop_id == stop_id:
@@ -81,6 +82,8 @@ func interaction_prompt() -> String:
 
 func interact() -> void:
 	match action:
+		"pickup":
+			feedback = get_parent().collect(journey)
 		"visit_stop":
 			var already_signed: bool = journey.signed_stop_id == stop_id
 			var count: int = journey.record_stop_visit(stop_id)
