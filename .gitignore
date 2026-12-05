@@ -1,0 +1,18 @@
+# Godot 4+ specific ignores
+.godot/
+/android/
+
+# Generated Windows export
+/dist/
+
+# Local agent skills and configuration
+/.agents/
+/.claude/
+/.codex/
+
+# Build caches and local editor state
+/bin/
+/obj/
+/.vs/
+__pycache__/
+*.pyc
