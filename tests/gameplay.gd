@@ -1,6 +1,13 @@
 extends SceneTree
 
 const Game = preload("res://scenes/main.tscn")
+class StationJourney extends "res://scripts/journey/journey.gd":
+	var slot := "user://station_test_%d.json" % OS.get_process_id()
+	func save_game(path: String = "") -> bool:
+		return super.save_game(slot if path.is_empty() else path)
+	func load_game(path: String = "") -> bool:
+		return super.load_game(slot if path.is_empty() else path)
+
 var failures := 0
 
 func _init() -> void:
@@ -13,6 +20,7 @@ func check(value:bool, reason:String) -> void:
 
 func _run() -> void:
 	var game = Game.instantiate()
+	game.journey = StationJourney.new()
 	root.add_child(game)
 	await process_frame
 	check(game.page == "menu", "Startup menu missing")
@@ -23,6 +31,8 @@ func _run() -> void:
 	var start_button = game.body.find_children("*","Button",true,false)[0]
 	start_button.pressed.emit()
 	check(game.playing, "Start button failed")
+	await station_trip(game)
+	game.start_trip(false)
 	game.show_page("actions")
 	check(game.journey.actions().has("talk"), "Missing starting NPC")
 	game.journey.act("talk")
@@ -84,3 +94,99 @@ func _run() -> void:
 	game.free()
 	print("Integration failures: ",failures)
 	quit(1 if failures else 0)
+
+func press_e(game) -> void:
+	var event := InputEventKey.new()
+	event.physical_keycode = KEY_E
+	event.pressed = true
+	game._input(event)
+
+func aim(game, feet: Vector3, object: Vector3) -> void:
+	var car = game.car
+	car._walk_pos = car.to_local(feet)
+	car._update_camera(0,false)
+	car._camera.look_at(object)
+	game.refresh()
+
+func station_trip(game) -> void:
+	var car = game.car
+	var trip = game.journey
+	# Approach the next station along the shoulder and brake from cruising speed.
+	trip.distance = 1243
+	car.reset_pose(trip.distance)
+	car.position.x = 4
+	car.speed = 16
+	press_e(game)
+	for i in 120: game._physics_process(1.0/60)
+	check(car.on_foot and car.speed == 0, "One E brakes and exits")
+	await physics_frame
+	await physics_frame
+	var pump := Vector3(9,1.2,-1252.2)
+	aim(game,pump + Vector3(-2,-1.2,0),pump)
+	check(game.Station.target(car,trip) == "pump","Pump in reach")
+	var balance: int = trip.coins
+	press_e(game)
+	check(trip.fuel == 100 and trip.coins == balance-3,"Fill at pump")
+	press_e(game)
+	check(trip.coins == balance-3,"Full tank costs nothing")
+	trip.fuel = 30
+	trip.coins = 0
+	press_e(game)
+	check(trip.fuel == 30 and trip.coins == 0,"Pump needs payment")
+	trip.coins = balance
+	car.position.x = -4
+	aim(game,pump + Vector3(-2,-1.2,0),pump)
+	press_e(game)
+	check(game.Station.target(car,trip) == "far" and trip.coins == balance and trip.fuel == 30,"Hose range")
+	car.position.x = 4
+	var counter := Vector3(12.37,1.3,-1248.3)
+	aim(game,counter + Vector3(-1.6,-1.3,0),counter)
+	trip.coins = 0
+	press_e(game)
+	check(trip.held_fuel == 0,"Counter needs payment")
+	trip.coins = balance
+	press_e(game)
+	press_e(game)
+	check(trip.coins == balance-4 and trip.held_fuel == 25 and car.carried_can.visible,"Buy exactly one can")
+	var rear: Vector3 = car.position + Vector3(0,0,3.8)
+	aim(game,rear,car.position + Vector3(0,1.1,2))
+	press_e(game)
+	check(car.trunk_open and trip.trunk_fuel == 0,"Open hatch separately")
+	aim(game,rear,car.hatch.global_position)
+	press_e(game)
+	check(not car.trunk_open and trip.held_fuel == 25,"Close while carrying can")
+	aim(game,rear,car.hatch.global_position)
+	press_e(game)
+	aim(game,rear,car.cargo_tray.global_position)
+	press_e(game)
+	check(car.trunk_open and trip.trunk_fuel == 25 and trip.held_fuel == 0,"Stow can")
+	aim(game,car.position + Vector3(2.2,0,0),car.position + Vector3(0,1.1,0))
+	press_e(game)
+	trip.travel(250)
+	car.reset_pose(trip.distance)
+	check(trip.save_game(),"Save after driving")
+	game.journey = StationJourney.new()
+	game.restore_trip()
+	trip = game.journey
+	check(trip.trunk_fuel == 25 and trip.held_fuel == 0,"Load cargo into fresh journey")
+	press_e(game)
+	aim(game,car.position + Vector3(0,0,3.8),car.position + Vector3(0,1.1,2))
+	press_e(game)
+	rear = car.position + Vector3(0,0,3.8)
+	aim(game,rear,car.cargo_tray.global_position + Vector3(0.55,0,0))
+	press_e(game)
+	check(trip.trunk_fuel == 25 and car.trunk_open,"Looking beside can leaves it alone")
+	aim(game,rear,car.hatch.global_position)
+	press_e(game)
+	check(trip.trunk_fuel == 25 and not car.trunk_open,"Close loaded trunk")
+	aim(game,rear,car.hatch.global_position)
+	press_e(game)
+	aim(game,rear,car.cargo_can.global_position)
+	press_e(game)
+	check(car.trunk_open and trip.trunk_fuel == 0 and trip.held_fuel == 25,"Retrieve can on road")
+	aim(game,car.position + Vector3(2.2,0,0),car.position + Vector3(0,1.1,0))
+	var fuel_before: float = trip.fuel
+	press_e(game)
+	check(is_equal_approx(trip.fuel,fuel_before+25) and trip.held_fuel == 0,"Pour at car")
+	for suffix in ["",".bak"]:
+		DirAccess.remove_absolute(trip.slot + suffix)

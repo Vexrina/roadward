@@ -22,7 +22,7 @@ def build(editor: Path, template: Path | None) -> None:
         config = re.sub(r"^\[(dotnet|editor_plugins)\].*?(?=^\[|\Z)", "", config,
                         flags=re.MULTILINE | re.DOTALL)
         (stage / "project.godot").write_text(config, encoding="utf-8")
-        for folder in ("scripts", "scenes", "assets"):
+        for folder in ("scripts", "scenes", "assets", "native"):
             if (root / folder).is_dir():
                 shutil.copytree(root / folder, stage / folder)
         shutil.copy2(root / "icon.svg", stage / "icon.svg")
@@ -35,6 +35,9 @@ def build(editor: Path, template: Path | None) -> None:
         subprocess.run(command + ["--editor", "--import"], check=True)
         binary = stage / "Roadward.exe"
         subprocess.run(command + ["--export-release", "Windows Desktop", str(binary)], check=True)
+        for dll in ("libgodotsteam.windows.template_release.x86_64.dll", "steam_api64.dll"):
+            shutil.copy2(stage / dll, output.parent / dll)
+        (output.parent / "steam_appid.txt").write_text("480\n", encoding="ascii")
         binary.replace(output)
     print(output)
 

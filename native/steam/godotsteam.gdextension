@@ -1,0 +1,8 @@
+[configuration]
+entry_symbol = "godotsteam_init"
+compatibility_minimum = "4.4"
+[libraries]
+windows.debug.x86_64 = "res://native/steam/libgodotsteam.windows.template_debug.x86_64.dll"
+windows.release.x86_64 = "res://native/steam/libgodotsteam.windows.template_release.x86_64.dll"
+[dependencies]
+windows.x86_64 = { "res://native/steam/steam_api64.dll": "" }

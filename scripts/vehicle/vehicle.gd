@@ -6,6 +6,7 @@ const REVERSE_SPEED := 5.0
 const ROAD_LIMIT := 4.3
 const WALK_RADIUS := 65.0
 const PAINT_COLORS := [Color("#bb934e"), Color("#628f84"), Color("#bc7054"), Color("#846678")]
+var road_world: Node3D
 var speed_limit_factor := 1.0
 var mouse_sensitivity := 1.0
 var camera_shake_enabled := true
@@ -41,6 +42,11 @@ var _walk_pos := Vector3.ZERO
 var _jump_speed := 0.0
 var _jump_held := false
 var _body := Node3D.new()
+var trunk_open := false
+var cargo_tray: MeshInstance3D
+var hatch: MeshInstance3D
+var carried_can: Node3D
+var cargo_can: Node3D
 var _camera := Camera3D.new()
 var _paint := StandardMaterial3D.new()
 var _materials := {}
@@ -68,6 +74,8 @@ func _ready() -> void:
 	_build_cabin()
 	_collision_query.collision_mask = 2
 	add_child(_camera)
+	carried_can = _can(_camera, Vector3(0.39,-0.28,-0.72))
+	cargo_can = _can(_body, Vector3(0,1.36,1.89))
 	_camera.fov = 64.0
 	_camera.far = 600.0
 	_camera.near = 0.07
@@ -110,6 +118,24 @@ func _part(parent: Node3D, at: Vector3, size: Vector3, mat: Material, mesh: Mesh
 	parent.add_child(part)
 	return part
 
+func _can(parent: Node3D, at: Vector3) -> Node3D:
+	var can := Node3D.new()
+	parent.add_child(can)
+	can.position = at
+	var enamel := _material("#a84830")
+	_part(can,Vector3.ZERO,Vector3(0.29,0.34,0.17),enamel)
+	for x in [-0.08,0.08]:
+		_part(can,Vector3(x,0.19,0),Vector3(0.03,0.07,0.06),enamel)
+	_part(can,Vector3(0,0.23,0),Vector3(0.19,0.035,0.06),enamel)
+	can.hide()
+	return can
+
+func show_cargo(held: bool, stored: bool) -> void:
+	carried_can.visible = on_foot and held
+	cargo_can.visible = trunk_open and stored
+	hatch.rotation.x = -1.25 if trunk_open else 0.0
+	hatch.position.y = 1.84 if trunk_open else 1.22
+
 func _build_car() -> void:
 	var cream := _material("#e3d8b8")
 	var metal := _material("#879387")
@@ -124,6 +150,8 @@ func _build_car() -> void:
 	_part(_body, Vector3(0,0.83,0), Vector3(1.94,0.51,4.14), _paint)
 	_part(_body, Vector3(0,1.08,-1.47), Vector3(1.86,0.12,1.12), _paint)
 	_part(_body, Vector3(0,1.82,0.36), Vector3(1.78,0.15,2.7), cream)
+	cargo_tray = _part(_body, Vector3(0,1.16,1.89), Vector3(1.47,0.06,0.46), rubber)
+	hatch = _part(_body, Vector3(0,1.19,1.90), Vector3(1.63,0.09,0.55), _paint)
 	_part(_body, Vector3(0,1.09,2.0), Vector3(1.92,0.14,0.14), _paint)
 	_windows.append(_part(_body, Vector3(0,1.43,1.67), Vector3(1.67,0.62,0.07), glass))
 	var front := _part(_body, Vector3(0,1.44,-1.02), Vector3(1.68,0.66,0.06), glass)
@@ -187,6 +215,7 @@ func set_radio(enabled: bool) -> void:
 
 func reset_pose(saved_distance: float) -> void:
 	exit_pending = false
+	trunk_open = false
 	rotation.y = 0.0
 	distance = saved_distance
 	position.x = 0.0
@@ -215,6 +244,7 @@ func toggle_foot() -> bool:
 	_body.rotation = Vector3.ZERO
 	_walk_pos = Vector3(2.2,0,0.4)
 	_jump_speed = 0.0
+	trunk_open = false
 	_look = Vector2.ZERO
 	_update_camera(1.0, false)
 	return true
@@ -333,9 +363,10 @@ func _advance(dt: float, throttle: float, brake: float, steer: float, reverse: f
 	var mid_heading := rotation.y + yaw_step * 0.5
 	rotation.y = wrapf(rotation.y + yaw_step, -PI, PI)
 	var previous_x := position.x
-	position.x = clampf(position.x - sin(mid_heading) * roll, -ROAD_LIMIT, ROAD_LIMIT)
+	var next_x := position.x - sin(mid_heading) * roll
 	var moved := maxf(-distance, cos(mid_heading) * roll)
 	distance += moved
+	position.x = road_world.drivable_x(next_x,distance) if road_world else clampf(next_x,-ROAD_LIMIT,ROAD_LIMIT)
 	traveled_length = Vector2(position.x - previous_x, moved).length()
 	if distance <= 0.0 and cos(mid_heading) * roll < 0:
 		speed = 0.0
@@ -477,10 +508,10 @@ func sync_passenger(meters: float, mps: float, lateral: float, look_enabled := t
 	var smoothing := 1.0 - exp(-dt * 15.0)
 	if absf(distance - meters) > 15.0:
 		distance = meters
-		position.x = clampf(lateral, -ROAD_LIMIT, ROAD_LIMIT)
+		position.x = lateral
 	else:
 		distance = lerpf(distance, meters, smoothing)
-		position.x = lerpf(position.x, clampf(lateral, -ROAD_LIMIT, ROAD_LIMIT), smoothing)
+		position.x = lerpf(position.x, lateral, smoothing)
 	rotation.y = lerp_angle(rotation.y,heading,smoothing)
 	speed = clampf(mps, -REVERSE_SPEED, MAX_SPEED)
 	on_foot = false
@@ -496,7 +527,7 @@ func _can_step(step: Vector3) -> bool:
 		return true
 	var origin := to_global(_walk_pos + Vector3.UP * 0.88)
 	_collision_query.from = origin
-	_collision_query.to = origin + step + step.normalized() * 0.25
+	_collision_query.to = origin + global_basis * (step + step.normalized() * 0.25)
 	return get_world_3d().direct_space_state.intersect_ray(_collision_query).is_empty()
 
 func _build_cabin() -> void:

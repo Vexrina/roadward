@@ -1,11 +1,11 @@
-﻿"""Run Roadward feature suites with an independent timeout per engine process."""
+"""Run Roadward feature suites with an independent timeout per engine process."""
 import argparse
 from pathlib import Path
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-SUITES = ("journey_test", "vehicle_test", "world_streaming", "network", "gameplay")
+SUITES = ("journey_test", "vehicle_test", "world_streaming", "network", "gameplay", "camp_drive")
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -14,7 +14,7 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="roadward-tests-") as logs:
         for name in SUITES:
-            mode = [] if args.render and name == "gameplay" else ["--headless"]
+            mode = [] if args.render and name in ("gameplay", "camp_drive") else ["--headless"]
             command = [str(args.godot.resolve()), *mode, "--path", str(ROOT),
                        "--log-file", str(Path(logs) / f"{name}.log"),
                        "--script", f"res://tests/{name}.gd"]

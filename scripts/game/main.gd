@@ -1,5 +1,6 @@
 extends Node3D
 
+const Station = preload("res://scripts/station/interaction.gd")
 const World = preload("res://scripts/world/world.gd")
 const Vehicle = preload("res://scripts/vehicle/vehicle.gd")
 const Journey = preload("res://scripts/journey/journey.gd")
@@ -9,6 +10,8 @@ const PORT = 27844
 const PAPER = Color("#f3ead5")
 const AMBER = Color("#f6c477")
 const PANEL = Color("#1b302df4")
+var steam_trip = preload("res://scripts/network/steam_trip.gd").new()
+var pending_invite := 0
 var world = World.new()
 var car = Vehicle.new()
 var journey = Journey.new()
@@ -30,6 +33,9 @@ var hud_tick := 0.0
 var target_m := 0.0
 var target_heading := 0.0
 var target_speed := 0.0
+var remote_segment := "main"
+var remote_stop_id := ""
+var speaker: Node3D
 var target_x := 0.0
 var last_payload := {}
 var look_state := [0, 0.0, "", "", 9.0, 0, ""]
@@ -50,7 +56,12 @@ var connection_time := 0.0
 var autosave_time := 0.0
 
 func _ready() -> void:
+	add_child(steam_trip)
+	steam_trip.ready_to_play.connect(_steam_ready)
+	steam_trip.problem.connect(disconnect_game)
+	steam_trip.invited.connect(_steam_invite)
 	add_child(world)
+	car.road_world = world
 	add_child(car)
 	journey.new_game(false)
 	add_child(hud)
@@ -94,6 +105,12 @@ func _ready() -> void:
 	car.camera_shake_enabled = bool(settings.get_value("camera","shake",true))
 	set_volume(float(settings.get_value("audio","volume",-8.0)),false)
 	show_page("menu")
+	if DisplayServer.get_name() != "headless":
+		steam_trip.initialize()
+		var args := OS.get_cmdline_args()
+		var marker := args.find("+connect_lobby")
+		if marker >= 0 and marker + 1 < args.size():
+			_steam_invite(args[marker + 1].to_int())
 
 func set_volume(v:float, persist:bool=true) -> void:
 	AudioServer.set_bus_volume_db(0,v)
@@ -134,6 +151,7 @@ func button(s:String, call:Callable, parent:Control = body) -> Button:
 	return b
 
 func show_page(next:String) -> void:
+	if next != "dialogue": speaker = null
 	page = next
 	var free_look := playing and next == ""
 	car.set_process_unhandled_input(free_look)
@@ -149,7 +167,12 @@ func show_page(next:String) -> void:
 			line("Дальняя дорога", 38)
 			if not playing:
 				line("«Если найдёшь Северный Фонарь — передай, что мы не забыли».", 18)
+			if pending_invite and not playing:
+				button("Принять приглашение Steam", _steam_start.bind(false,pending_invite))
 			if playing:
+				if host_active and steam_trip.lobby:
+					button("Пригласить друга в Steam",steam_trip.invite_friends)
+					button("Скопировать номер лобби",func(): DisplayServer.clipboard_set(str(steam_trip.lobby)); message("Номер скопирован."))
 				button("Вернуться в дорогу", show_page.bind(""))
 				if not passenger:
 					button("Сохранить поездку", save_trip)
@@ -160,6 +183,14 @@ func show_page(next:String) -> void:
 				button("Продолжить сохранённую поездку", restore_trip)
 				button("Вместе в дорогу", show_page.bind("network"))
 			button("Управление и настройки", show_page.bind("settings"))
+		"dialogue":
+			line("У костра", 28)
+			line(journey.camp_dialogue(), 18)
+			var replies: Dictionary = journey.camp_choices()
+			var index := 1
+			for id in replies:
+				button("%d · %s" % [index, replies[id]], choose_reply.bind(id))
+				index += 1
 		"settings":
 			line("В дороге", 30)
 			line("W — газ, S — тормоз и задний ход, A/D — руль, пробел — тормоз. E — выйти или сесть. V — вид из салона. Двигайте мышью для обзора.")
@@ -187,6 +218,16 @@ func show_page(next:String) -> void:
 			button("Назад", show_page.bind("menu"))
 		"network":
 			line("Совместная поездка", 30)
+			line("Запустите Steam на обоих компьютерах. Водитель создаёт поездку, затем приглашает друзей из меню Esc.")
+			button("Создать поездку в Steam",_steam_start.bind(true,0))
+			address = LineEdit.new()
+			address.placeholder_text = "Номер лобби от друга"
+			body.add_child(address)
+			button("Войти по номеру лобби",func(): _steam_start(false,address.text.strip_edges().to_int()))
+			button("Прямое подключение по IP",show_page.bind("lan"))
+			button("Назад",cancel_join)
+		"lan":
+			line("Прямое подключение",30)
 			line("До четырёх человек в одной машине. Хост ведёт, пассажиры помогают на остановках. Для прямого подключения нужен доступ к UDP-порту 27844.")
 			address = LineEdit.new()
 			address.placeholder_text = "IP-адрес водителя"
@@ -233,7 +274,7 @@ func show_page(next:String) -> void:
 				if sheet+1 < journey.collection_pages(catalog): button("Дальше",open_album.bind(catalog,sheet+1), entries)
 				button("В дневник",show_page.bind("journal"), entries)
 			else:
-				var available:Dictionary = remote_actions if passenger else journey.actions()
+				var available:Dictionary = remote_actions if passenger else menu_actions()
 				for id in available:
 					button(str(available[id]), take_action.bind(str(id)), entries)
 			button("Вернуться в дорогу", show_page.bind(""))
@@ -256,8 +297,13 @@ func start_trip(endless:bool) -> void:
 	begin()
 
 func begin() -> void:
+	world.world_seed = journey.route_seed
 	car.reset_pose(journey.distance)
+	car.position.x = journey.car_x
+	car.rotation.y = journey.car_heading
+	car._update_camera(1.0, false)
 	world.update_world(journey.distance, journey.route, journey.hour)
+	if not passenger: update_location()
 	playing = true
 	autosave_time = 0
 	message("")
@@ -277,6 +323,36 @@ func finish_trip() -> void:
 		return
 	disconnect_game("")
 
+func _steam_invite(id:int) -> void:
+	if id <= 0 or joining or id == steam_trip.lobby: return
+	pending_invite = id
+	if playing:
+		message("Получено приглашение Steam. Завершите поездку, чтобы принять его.")
+	else:
+		show_page("menu")
+
+func _steam_start(driver:bool, id:int) -> void:
+	if joining or playing: return
+	if not driver and id <= 0:
+		message("Введите номер лобби.")
+		return
+	joining = true
+	connection_time = 0
+	pending_invite = 0
+	message("Подключаемся к Steam…")
+	if driver: steam_trip.create_trip()
+	else: steam_trip.join_trip(id)
+
+func _steam_ready(peer:MultiplayerPeer, driver:bool) -> void:
+	multiplayer.multiplayer_peer = peer
+	if driver:
+		joining = false
+		host_active = true
+		start_trip(false)
+		message("Поездка создана. Esc → Пригласить друга в Steam.")
+	else:
+		connection_time = 0
+
 func disconnect_game(note:String) -> void:
 	joining = false
 	passenger = false
@@ -286,6 +362,7 @@ func disconnect_game(note:String) -> void:
 	if multiplayer.multiplayer_peer:
 		multiplayer.multiplayer_peer.close()
 		multiplayer.multiplayer_peer = null
+	steam_trip.leave()
 	feedback = note
 	show_page("menu")
 
@@ -331,7 +408,37 @@ func take_action(id:String) -> void:
 	else:
 		local_action(id)
 
+func menu_actions() -> Dictionary:
+	var choices: Dictionary = journey.actions()
+	if journey.distance < 210.0:
+		choices.erase("branch")
+	if journey.current_stop_id == world.camp_id():
+		choices.erase("rest")
+	return choices
+
+func update_location() -> void:
+	journey.car_x = car.position.x
+	journey.car_heading = car.rotation.y
+	journey.segment_id = world.route_at(car.position, journey.segment_id)
+	var position_to_check: Vector3 = car._camera.global_position if car.on_foot else car.global_position
+	var near_camp := position_to_check.distance_to(world.camp_position()) <= 22.0
+	journey.current_stop_id = world.camp_id() if near_camp else ""
+	# Nina needs a separate trip to tune the radio between the last two visits.
+	var away_on_trip: bool = not car.on_foot and car.traveled_length > 0 and not near_camp
+	journey.camp_presence(world.camp_id(), not away_on_trip)
+
+func choose_reply(id:String) -> void:
+	if page != "dialogue": return
+	if not is_instance_valid(speaker) or car._camera.global_position.distance_to(speaker.global_position) > 3.8:
+		show_page("")
+		return
+	message(journey.camp_reply(id))
+	if id != "leave" and not journey.save_game(): message("Не удалось сохранить поездку.")
+	show_page("")
+	refresh()
+
 func local_action(id:String) -> void:
+	if not menu_actions().has(id): return
 	var can_capture:bool = id == "photo" and journey.actions().has(id)
 	var result:String = journey.act(id)
 	if can_capture:
@@ -339,6 +446,7 @@ func local_action(id:String) -> void:
 	if abs(car.distance - journey.distance) > 0.1: car.reset_pose(journey.distance)
 	message(result)
 	if playing:
+		update_location()
 		journey.save_game()
 	show_page(page)
 	refresh()
@@ -349,7 +457,7 @@ func request_action(id:String) -> void:
 	var sender := multiplayer.get_remote_sender_id()
 	var now := Time.get_ticks_msec()
 	if not host_active or abs(car.speed) > 0.5 or id.length() > 64 or now - int(peer_last_action.get(sender,-1000)) < 350: return
-	if journey.actions().has(id):
+	if menu_actions().has(id):
 		peer_last_action[sender] = now
 		local_action(id)
 		action_feedback.rpc_id(sender, feedback)
@@ -359,8 +467,11 @@ func action_feedback(note:String) -> void:
 	if passenger: message(note)
 
 @rpc("authority", "call_remote", "unreliable_ordered")
-func snapshot(m:float, x:float, speed_value:float, heading:float, route:int, hour:float) -> void:
+func snapshot(m:float, x:float, speed_value:float, heading:float, route:int, hour:float, trip_seed:int, segment:String, stop_id:String) -> void:
 	if not passenger: return
+	world.world_seed = trip_seed
+	remote_segment = segment
+	remote_stop_id = stop_id
 	target_m = m
 	target_x = x
 	target_speed = speed_value
@@ -388,8 +499,13 @@ func refresh() -> void:
 	var r:int = remote_route if passenger else journey.route
 	road.text = "ДАЛЬНЯЯ ДОРОГА    /    %s    ·    %.2f км" % [world.biome_name(m,r), m / 1000.0]
 	if playing:
+		var segment: String = remote_segment if passenger else journey.segment_id
+		var stop_id: String = remote_stop_id if passenger else journey.current_stop_id
+		if stop_id == world.camp_id(): road.text += "    ·    Лагерь радистки"
+		elif segment == "camp": road.text += "    ·    Дорога к лагерю"
 		car.callv("sync_appearance", look_state if passenger else appearance_data())
 		if not passenger:
+			car.show_cargo(journey.held_fuel > 0, journey.trunk_fuel > 0)
 			car.speed_limit_factor = journey.speed_factor()
 			world.set_camp(journey.camp_distance,journey.camp_route,journey.workshop,journey.garden)
 		var speed_value:float = target_speed if passenger else car.speed
@@ -397,8 +513,18 @@ func refresh() -> void:
 	resources.text = remote_status if passenger else journey.status_text()
 	hint.text = ""
 	if playing and page == "":
-		hint.text = "Пассажир     ·     Tab  Стоянка     ·     J  Дневник" if passenger else "WASD  Движение     ·     E  Машина     ·     Tab  Стоянка     ·     J  Дневник     ·     Esc  Меню"
-		if feedback != "": hint.text = feedback
+		hint.text = "Пассажир     ·     Tab  Стоянка     ·     J  Дневник" if passenger else "WASD  Движение     ·     E  Остановиться и выйти     ·     Tab  Стоянка     ·     J  Дневник     ·     Esc  Меню"
+		if not passenger and car.on_foot:
+			var selected = Station.select(car, journey)
+			hint.text = selected.interaction_prompt() if selected else "Осмотритесь · наведите взгляд на объект"
+			if journey.held_fuel > 0: hint.text += "     ·     Канистра %.1f%%" % journey.held_fuel
+			if feedback != "": hint.text += "     ·     " + feedback
+		elif feedback != "": hint.text = feedback
+		elif not passenger and journey.segment_id == "camp":
+			if journey.current_stop_id == world.camp_id():
+				hint.text = "Лагерь радистки    ·    E — остановиться и выйти"
+			else:
+				hint.text += "     ·     До костра %d м" % roundi(car.global_position.distance_to(world.camp_position()))
 		elif not passenger:
 			var ahead:float = ceilf(m/250.0)*250.0
 			var stop:int = roundi(ahead/250)
@@ -417,11 +543,18 @@ func _physics_process(delta:float) -> void:
 		world.update_world(remote_distance,remote_route,remote_hour)
 	elif playing:
 		var was_exiting:bool = car.exit_pending
-		var step:float = car.drive(delta,page == "" and (journey.fuel > 0 or car.on_foot or car.exit_pending))
-		if was_exiting and car.on_foot: message("")
+		var before: Vector3 = car.position
+		var step:float = car.drive(delta,page in ["","dialogue"] and (journey.fuel > 0 or car.on_foot or car.exit_pending))
+		if was_exiting and car.on_foot: face_car()
 		if not car.on_foot and car.traveled_length > 0:
 			journey.travel(step,car.traveled_length)
-			if abs(car.distance-journey.distance)>0.05: car.reset_pose(journey.distance)
+			if journey.last_path_length < car.traveled_length:
+				car.position.x = lerpf(before.x,car.position.x,journey.last_path_length / car.traveled_length)
+				car.distance = journey.distance
+				car.speed = 0
+		update_location()
+		if page == "dialogue" and (not is_instance_valid(speaker) or car._camera.global_position.distance_to(speaker.global_position) > 3.8):
+			show_page("")
 		world.update_world(journey.distance,journey.route,journey.hour)
 		autosave_time += delta
 		if autosave_time >= 60:
@@ -431,8 +564,8 @@ func _physics_process(delta:float) -> void:
 		if host_active and net_tick >= 0.2:
 			net_tick = 0
 			if not multiplayer.get_peers().is_empty():
-				var choices:Dictionary = journey.actions() if abs(car.speed)<0.5 else {}
-				snapshot.rpc(journey.distance,car.position.x,car.speed,car.rotation.y,journey.route,journey.hour)
+				var choices:Dictionary = menu_actions() if abs(car.speed)<0.5 else {}
+				snapshot.rpc(journey.distance,car.position.x,car.speed,car.rotation.y,journey.route,journey.hour,journey.route_seed,journey.segment_id,journey.current_stop_id)
 				var appearance := appearance_data()
 				var camp := [journey.camp_distance,journey.camp_route,journey.workshop,journey.garden]
 				var details := {"camp":camp,"status":journey.status_text(),"choices":choices,"journal":journey.journal_text(),"look":appearance}
@@ -445,6 +578,11 @@ func _physics_process(delta:float) -> void:
 		hud_tick = 0
 		refresh()
 
+func face_car() -> void:
+	car._look = Vector2(PI/2, -0.22)
+	car._update_camera(0, false)
+	message("")
+
 func _notification(what:int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and playing and not passenger:
 		journey.save_game()
@@ -456,11 +594,20 @@ func _input(event:InputEvent) -> void:
 	elif event is InputEventKey and event.pressed and not event.echo:
 		key = event.physical_keycode
 	else: return
+	if page == "dialogue":
+		if key == KEY_ESCAPE:
+			show_page("")
+		elif key >= KEY_1 and key <= KEY_9:
+			var replies: Array = journey.camp_choices().keys()
+			if key - KEY_1 < replies.size(): choose_reply(replies[key - KEY_1])
+		else: return
+		get_viewport().set_input_as_handled()
+		return
 	if key not in [KEY_ESCAPE,KEY_TAB,KEY_J,KEY_M,KEY_E]: return
-	if page == "network" and key != KEY_ESCAPE: return
+	if page in ["lan","network"] and key != KEY_ESCAPE: return
 	match key:
 		KEY_ESCAPE:
-			if page == "network": cancel_join()
+			if page in ["lan","network"]: cancel_join()
 			elif page == "menu" and playing: show_page("")
 			else: show_page("menu")
 		KEY_TAB:
@@ -474,8 +621,19 @@ func _input(event:InputEvent) -> void:
 			if playing and page in ["","journal"]: show_page("" if page == "journal" else "journal")
 		KEY_E:
 			if playing and not passenger and page == "":
-				if not car.toggle_foot(): message("Подойдите к машине.")
-				elif car.exit_pending: message("Тормозим для выхода…")
-				else: message("")
+				if car.on_foot:
+					var selected = Station.select(car,journey)
+					if selected:
+						selected.interact()
+						if selected.action == "npc":
+							speaker = selected
+							show_page("dialogue")
+						elif selected.action in ["buy","pump","take","store","pour","fire"] and not journey.save_game():
+							message("Не удалось сохранить поездку.")
+				elif not car.exit_pending:
+					car.toggle_foot()
+					if car.on_foot: face_car()
+					else: message("Тормозим для выхода…")
+				get_viewport().set_input_as_handled()
 	refresh()
 

@@ -29,6 +29,24 @@ const ACTIVITY_FIELDS := ["events_done", "gathered", "fishing_spot", "hydration"
 const SAVE_FIELDS := ["endless", "distance", "route", "hour", "fuel", "oil", "tires", "dirt", "energy", "food", "water", "scrap", "parts", "meals", "coins", "tokens", "reputation", "paint_index", "camp_distance", "camp_route", "workshop", "garden", "harvest_at", "elapsed", "pet", "pet_energy", "music", "records", "badges", "discoveries", "photos", "chapter", "destination", "arrived", "route_choices", "save_version"]
 const PERSIST_PATH := "user://roadward_journey.json"
 
+const ROUTE_FIELDS := ["route_seed", "segment_id", "car_x", "car_heading", "camp_stories"]
+var route_seed := 107
+var segment_id := "main"
+var current_stop_id := ""
+var car_x := 0.0
+var car_heading := 0.0
+var last_path_length := 0.0
+var held_fuel := 0.0
+var trunk_fuel := 0.0
+var camp_stories: Dictionary = {}
+var active_camp_id := ""
+enum RadioStory { INTRO, NEED_FUEL, BOUGHT_FUEL, REPAIRING, ON_AIR, COMPLETE }
+
+const CARGO_FIELDS := ["held_fuel", "trunk_fuel"]
+const PUMP_PRICE := 3
+const CAN_PRICE := 4
+const CAN_CAPACITY := 25.0
+
 var endless := false
 var distance := 0.0
 var route := 0
@@ -74,10 +92,80 @@ var gathered: Dictionary = {}
 var fishing_spot := ""
 var hydration := 100.0
 
+func camp_presence(id: String, nearby: bool) -> void:
+	active_camp_id = id
+	if not nearby and _radio_stage() == RadioStory.REPAIRING:
+		camp_stories[id] = RadioStory.ON_AIR
+
+func _radio_stage() -> int:
+	return int(camp_stories.get(active_camp_id, RadioStory.INTRO))
+
+func begin_camp_conversation() -> void:
+	if not active_camp_id.is_empty() and not camp_stories.has(active_camp_id):
+		camp_stories[active_camp_id] = RadioStory.INTRO
+
+func record_camp_purchase() -> void:
+	if _radio_stage() == RadioStory.NEED_FUEL:
+		camp_stories[active_camp_id] = RadioStory.BOUGHT_FUEL
+
+func _has_full_can() -> bool:
+	return held_fuel >= CAN_CAPACITY or trunk_fuel >= CAN_CAPACITY
+
+func camp_dialogue() -> String:
+	match _radio_stage():
+		RadioStory.INTRO:
+			return "Слышишь тишину? Передатчик цел, а генератор встал. Купишь полную канистру на АЗС?"
+		RadioStory.NEED_FUEL:
+			return "На АЗС продают канистры за четыре монеты. Мне нужна одна полная для генератора."
+		RadioStory.BOUGHT_FUEL:
+			return "Привёз бензин? Пока работает генератор, я смогу поймать северную почту." if _has_full_can() else "Мне нужна полная канистра. Купи её у кассы и привези сюда."
+		RadioStory.REPAIRING:
+			return "Пока ты в дороге, я настрою антенну. Заезжай после следующего выезда."
+		RadioStory.ON_AIR:
+			return "Ответили! На севере записали наши позывные. Вот твои шесть монет и жетон радиста."
+	return "В эфире Северная почта. Твой позывной здесь помнят."
+
+func camp_choices() -> Dictionary:
+	var choices := {}
+	match _radio_stage():
+		RadioStory.INTRO: choices.accept = "Привезу канистру."
+		RadioStory.BOUGHT_FUEL:
+			if _has_full_can(): choices.deliver = "Забирай канистру."
+		RadioStory.ON_AIR: choices.reward = "Рад, что связь вернулась. Спасибо!"
+	choices.leave = "До встречи, Нина."
+	choices.ask = "Кого ты пытаешься услышать?"
+	return choices
+
+func camp_reply(choice: String) -> String:
+	if active_camp_id.is_empty() or not camp_choices().has(choice):
+		return ""
+	match choice:
+		"ask":
+			return "Северную почту. Раньше брат выходил на связь каждый вечер, когда почтовая машина проходила перевал."
+		"accept":
+			camp_stories[active_camp_id] = RadioStory.NEED_FUEL
+			return "В дневнике новое поручение Нины."
+		"deliver":
+			if held_fuel >= CAN_CAPACITY:
+				held_fuel = 0
+			else:
+				trunk_fuel = 0
+			camp_stories[active_camp_id] = RadioStory.REPAIRING
+			return camp_dialogue()
+		"reward":
+			camp_stories[active_camp_id] = RadioStory.COMPLETE
+			coins += 6
+			tokens += 1
+			reputation += 1
+			return "Связь с Северной почтой восстановлена. Получено 6 монет и жетон радиста."
+	return ""
+
 func new_game(is_endless: bool) -> void:
 	var fresh: RefCounted = get_script().new()
-	for field in SAVE_FIELDS + NEW_FIELDS + ACTIVITY_FIELDS:
+	for field in SAVE_FIELDS + NEW_FIELDS + ACTIVITY_FIELDS + CARGO_FIELDS + ROUTE_FIELDS:
 		set(field, fresh.get(field))
+	current_stop_id = ""
+	route_seed = randi_range(1, 2147483646)
 	endless = is_endless
 
 func stop_number() -> int:
@@ -97,6 +185,7 @@ func _advance_clock(hours: float) -> void:
 	hour = fposmod(hour + hours, 24.0)
 
 func travel(meters: float, path_length: float = -1.0) -> float:
+	last_path_length = 0.0
 	var requested := absf(meters) if path_length < 0 else path_length
 	if not is_finite(meters) or not is_finite(requested) or requested <= 0.0:
 		return 0.0
@@ -104,6 +193,7 @@ func travel(meters: float, path_length: float = -1.0) -> float:
 	var length := minf(requested, fuel / rate)
 	if path_length < 0 and meters < 0:
 		length = minf(length,distance)
+	last_path_length = length
 	var moved := maxf(-distance, meters * length / requested)
 	distance += moved
 	if not fishing_spot.is_empty() and (not at_stop() or fishing_spot != _stop_key()):
@@ -187,7 +277,7 @@ func actions() -> Dictionary:
 				result.deliver = "Завершить поручение"
 		if not photos.has(_stop_key()):
 			result.photo = "Снять для альбома"
-		if fuel < 96.0 and coins >= 3 and kind in [0, 4]:
+		if fuel < 96.0 and coins >= 3 and kind == 4:
 			result.refuel = "Заправить бак · 3 монеты"
 		if not route_choices.has(str(stop_number())):
 			result.branch = "Свернуть на соседнюю дорогу"
@@ -477,6 +567,8 @@ func journal_text() -> String:
 	if parcel_destination >= 0:
 		objective += "\nПосылка: передать на стоянке №%d или дальше." % parcel_destination
 	var roadside := event_hint()
+	if camp_stories.has(active_camp_id):
+		objective += "\nНина, лагерь у развилки · " + camp_dialogue()
 	if not roadside.is_empty():
 		objective += "\n" + roadside
 	if fishing_spot == _stop_key():
@@ -516,7 +608,7 @@ func collection_text(category: String, page: int = 0) -> String:
 
 func save_game(path: String = PERSIST_PATH) -> bool:
 	var state := {}
-	for field in SAVE_FIELDS + NEW_FIELDS + ACTIVITY_FIELDS:
+	for field in SAVE_FIELDS + NEW_FIELDS + ACTIVITY_FIELDS + CARGO_FIELDS + ROUTE_FIELDS:
 		state[field] = get(field)
 	var file := FileAccess.open(path + ".tmp", FileAccess.WRITE)
 	if file == null:
@@ -552,6 +644,14 @@ func load_game(path: String = PERSIST_PATH) -> bool:
 			events_done = data.get("events_done", {})
 			gathered = data.get("gathered", {})
 			fishing_spot = data.get("fishing_spot", "")
+			for field in CARGO_FIELDS:
+				set(field, float(data.get(field, 0)))
+			route_seed = int(data.get("route_seed", 107))
+			segment_id = data.get("segment_id", "main")
+			car_x = float(data.get("car_x", 0.0))
+			car_heading = float(data.get("car_heading", 0.0))
+			camp_stories = data.get("camp_stories", {})
+			current_stop_id = ""
 			hydration = data.get("hydration", 100.0)
 			return true
 	return false
@@ -596,6 +696,19 @@ func _valid_save(data: Variant) -> bool:
 		return false
 	if not data.get("events_done", {}) is Dictionary or not data.get("gathered", {}) is Dictionary or not data.get("fishing_spot", "") is String:
 		return false
+	for field in CARGO_FIELDS:
+		var amount = data.get(field, 0)
+		if typeof(amount) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(amount) or amount < 0 or amount > CAN_CAPACITY:
+			return false
+	if data.get("segment_id", "main") not in ["main", "camp"] or not data.get("camp_stories", {}) is Dictionary:
+		return false
+	for saved_stage in data.get("camp_stories", {}).values():
+		if typeof(saved_stage) not in [TYPE_FLOAT, TYPE_INT] or saved_stage != floor(saved_stage) or saved_stage < RadioStory.INTRO or saved_stage > RadioStory.COMPLETE:
+			return false
+	for field in ["route_seed", "car_x", "car_heading"]:
+		var number = data.get(field, 0)
+		if typeof(number) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(number):
+			return false
 	var hydration_value = data.get("hydration", 100.0)
 	if typeof(hydration_value) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(hydration_value) or hydration_value < 0 or hydration_value > 100:
 		return false

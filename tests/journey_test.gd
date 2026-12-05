@@ -86,11 +86,14 @@ func _initialize() -> void:
 		var legacy: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(save_path + ".bak"))
 		for key in Journey.NEW_FIELDS + Journey.ACTIVITY_FIELDS:
 			legacy.erase(key)
+		for key in Journey.CARGO_FIELDS + Journey.ROUTE_FIELDS:
+			legacy.erase(key)
 		f = FileAccess.open(save_path, FileAccess.WRITE)
 		f.store_string(JSON.stringify(legacy))
 		f.close()
 		restored.interior_level = 3
 		check(restored.load_game(save_path) and restored.interior_level == 0, "Early prototype save migration")
+		check(restored.route_seed == 107 and restored.segment_id == "main" and restored.car_x == 0 and restored.camp_stories.is_empty(), "Pre-graph save resumes on the original road")
 	for suffix in ["", ".bak", ".tmp"]:
 		if FileAccess.file_exists(save_path + suffix):
 			DirAccess.remove_absolute(save_path + suffix)

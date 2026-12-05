@@ -52,6 +52,17 @@ func _test() -> void:
 	var world := World.new()
 	root.add_child(world)
 	var expected := world.AHEAD + world.BEHIND + 1
+	var camp_point := world.camp_position()
+	var stop_id := world.camp_id()
+	var branch := Vector3(world.camp_road_x(115),0,-115)
+	check(world.route_at(branch,"main") == "camp","Side road projection at camp")
+	check(world.route_at(Vector3(0,0,-115),"camp") == "main","Trunk road projection")
+	check(world.route_at(Vector3(0,0,-45.1),"main") == "main","Junction continuity")
+	check(is_zero_approx(world.camp_road_x(45)) and is_zero_approx(world.camp_road_x(185)),"Continuous junctions")
+	world.world_seed += 1
+	check(world.camp_id() != stop_id and world.camp_position() != camp_point,"Seed changes branch layout and identity")
+	world.world_seed -= 1
+	world.update_world(0,0,9)
 	var initial: MultiMesh = world.chunks[0].find_children("*","MultiMeshInstance3D",false,false)[0].multimesh
 	var first := initial.get_instance_transform(initial.instance_count - 1)
 	var initial_count := initial.instance_count
@@ -66,6 +77,7 @@ func _test() -> void:
 		check(world.get_child_count() == expected + 4, "Orphan chunk retained")
 	check(not world.chunks.has(0), "Old chunk retained")
 	world.update_world(0,0,9)
+	check(world.camp_position() == camp_point and world.camp_id() == stop_id,"Camp persisted across streaming")
 	var regenerated: MultiMesh = world.chunks[0].find_children("*","MultiMeshInstance3D",false,false)[0].multimesh
 	check(regenerated.instance_count == initial_count, "Regenerated prop count changed")
 	check(regenerated.get_instance_transform(initial_count-1).is_equal_approx(first), "Regenerated transform changed")

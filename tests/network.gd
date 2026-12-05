@@ -47,7 +47,7 @@ func _test() -> void:
 	var clients: Array[Node] = []
 	for i in 3:
 		var guest := _game("Passenger%d" % i)
-		guest.show_page("network")
+		guest.show_page("lan")
 		guest.address.text = "127.0.0.1"
 		guest.join_host()
 		clients.append(guest)
@@ -61,12 +61,21 @@ func _test() -> void:
 	host.journey.travel(88)
 	host.car.reset_pose(host.journey.distance)
 	await _expect(func(): return abs(clients[1].remote_distance - 88) < 0.1, "Vehicle distance out of sync")
+	# Move the authoritative test vehicle onto the physical siding and verify the
+	# clients reconstruct its seed, segment and persistent stop at a snapshot.
+	var camp: Vector3 = host.world.camp_position()
+	host.journey.travel(-camp.z - host.journey.distance)
+	host.car.reset_pose(host.journey.distance)
+	host.car.position.x = host.world.camp_road_x(-camp.z)
+	for guest in clients:
+		if not await _expect(func(): return guest.world.camp_id() == host.world.camp_id() and absf(guest.car.position.x - host.car.position.x) < 0.1 and guest.world.route_at(guest.car.position, "main") == "camp", "Passenger branch or camp differs"): return
+		if not await _expect(func(): return guest.remote_segment == "camp" and guest.remote_stop_id == host.world.camp_id() and not guest.remote_actions.has("rest"), "Passenger stop or camp actions differ"): return
 	clients[0].cancel_join()
 	await _expect(func(): return host.multiplayer.get_peers().size() == 2, "Peer slot not released", 12000)
-	clients[0].show_page("network")
+	clients[0].show_page("lan")
 	clients[0].address.text = "127.0.0.1"
 	clients[0].join_host()
-	await _expect(func(): return clients[0].passenger and abs(clients[0].remote_distance - 88) < 0.1, "Rejoining passenger did not recover current trip")
+	await _expect(func(): return clients[0].passenger and abs(clients[0].remote_distance + camp.z) < 0.1, "Rejoining passenger did not recover current trip")
 	host.disconnect_game("")
 	await _expect(func(): return not clients[2].playing and clients[2].page == "menu", "Host disconnect stranded passenger", 12000)
 	for guest in clients:

@@ -1,5 +1,6 @@
 extends Node3D
 
+const RouteGraph := preload("res://scripts/world/route_graph.gd")
 const CHUNK := 125
 const BEHIND := 2
 const AHEAD := 4
@@ -20,7 +21,14 @@ var last_index := -2147483648
 var last_weather := ""
 var last_minute := -1
 var rain_time := 0.0
-var world_seed := 107
+var graph := RouteGraph.new(107)
+var world_seed := 107:
+	set(value):
+		if value == world_seed:
+			return
+		world_seed = value
+		graph = RouteGraph.new(value)
+		last_route = -2147483648
 var camp: Node3D
 var camp_distance := -1.0
 var camp_route := 0
@@ -84,6 +92,25 @@ static func weather_name(distance: float, route: int) -> String:
 
 static func poi_kind(index: int, route: int) -> String:
 	return POIS[posmod(index + route, POIS.size())]
+
+func route_at(point: Vector3, previous := "") -> String:
+	return graph.nearest(point,previous)
+
+func camp_id() -> String:
+	return "camp:%s:0" % world_seed
+
+func camp_road_x(meters: float) -> float:
+	return graph.center_x(meters,"camp")
+
+func camp_position() -> Vector3:
+	return Vector3(graph.camp_offset + 6.0,0,-RouteGraph.CAMP)
+
+func drivable_x(x: float, meters: float) -> float:
+	var a := graph.center_x(meters,"main")
+	var b := camp_road_x(meters)
+	var on_main := clampf(x,a-4.3,a+4.3)
+	var on_branch := clampf(x,b-3.3,b+3.3)
+	return on_main if absf(x-on_main) <= absf(x-on_branch) else on_branch
 
 func update_world(distance: float, route: int, hour: float) -> void:
 	var index := floori(distance / CHUNK)
@@ -150,14 +177,12 @@ func _make_chunk(index: int, route: int) -> Node3D:
 	var leaves := Color(FOLIAGE[biome])
 	var batches := [[], [], []]
 	_put(batches, 0, Vector3(0,-0.55,-62.5), Vector3(380,1,125), turf)
-	_put(batches, 0, Vector3(0,-0.13,-62.5), Vector3(12,0.2,125), turf.lightened(0.15))
-	var paved := biome in ASPHALT
-	_put(batches, 0, Vector3(0,-0.046,-62.5), Vector3(8.7,0.09,125), Color("565856") if paved else Color("ac8d69"))
-	if paved:
-		for i in 10:
-			_put(batches,0,Vector3(0,0.003,-6.25-i*12.5),Vector3(0.13,0.01,4),Color("e5cf93"))
-		for side in [-1,1]:
-			_put(batches,0,Vector3(side*4.05,0.005,-62.5),Vector3(0.09,0.01,125),Color("d4cbb2"))
+	_road(batches,index,"main",biome in ASPHALT)
+	if index in [0,1]:
+		_road(batches,index,"camp",false)
+	if index == 0:
+		_fork_sign(node,batches)
+		_story_camp(node,batches,rng)
 	if biome == 9 or biome == 4:
 		_put(batches,0,Vector3(-60,-0.05,-62.5),Vector3(85,0.08,125),Color("739b9d"))
 	for i in 7:
@@ -170,6 +195,9 @@ func _make_chunk(index: int, route: int) -> Node3D:
 		var x := side*rng.randf_range(8,78)
 		var z := -rng.randf_range(0.0,125.0)
 		if (x > 0 and x < 30 and (z > -18 or z < -107)) or (biome in [4,9] and x < -18):
+			continue
+		var meters := index * CHUNK - z
+		if meters >= RouteGraph.FORK-6 and meters <= RouteGraph.JOIN+6 and x > -10 and x < graph.camp_offset+17:
 			continue
 		var h := rng.randf_range(2.7,9.0)
 		var col := leaves.lightened(rng.randf_range(0.0,0.18))
@@ -199,14 +227,76 @@ func _make_chunk(index: int, route: int) -> Node3D:
 		else:
 			_block(node,Vector3(16,1.75,0),Vector3(6.6,3.5,7.6))
 			if kind == "Заправка":
+				_block(node,Vector3(12.37,1.55,1.7),Vector3(0.55,1.1,2.0),"counter")
 				for pz in [-2.2,2.2]:
-					_block(node,Vector3(9,0.82,pz),Vector3(1,1.6,0.8))
+					_block(node,Vector3(9,0.82,pz),Vector3(1,1.6,0.8),"pump")
 	if index >= 0:
 		for i in rng.randi_range(1,3):
-			_animal(batches, Vector3(rng.randf_range(8.5,20),0,rng.randf_range(-106,-20)), biome)
+			var animal_x := rng.randf_range(8.5,20)
+			if index <= 1:
+				animal_x = -animal_x - 8.0
+			_animal(batches, Vector3(animal_x,0,rng.randf_range(-106,-20)), biome)
 	_display(node,batches)
 	add_child(node)
 	return node
+
+func _road(b: Array, index: int, id: String, paved: bool) -> void:
+	var start := float(index * CHUNK)
+	var end := start + CHUNK
+	if end < RouteGraph.FORK or start > RouteGraph.JOIN:
+		var mid := Vector3(0,-0.046,-CHUNK/2.0)
+		_put(b,0,mid-Vector3.UP*0.08,Vector3(12,0.2,CHUNK),Color("ad9f83"))
+		_put(b,0,mid,Vector3(8.7,0.09,CHUNK),Color("565856") if paved else Color("ad8d65"))
+		if paved:
+			for i in 10:
+				_put(b,0,Vector3(0,0.003,-6.25-i*12.5),Vector3(0.13,0.01,4),Color("e5cf93"))
+		return
+	var from := maxf(start,RouteGraph.FORK) if id == "camp" else start
+	if id == "camp":
+		end = minf(end,RouteGraph.JOIN)
+	var width := 6.8 if id == "camp" else 8.7
+	var surface := Color("565856") if paved else Color("ad8d65")
+	var y := 0.002 if id == "camp" else 0.012
+	while from < end:
+		var to := minf(from+2.5,end)
+		var a := Vector3(graph.center_x(from,id),y,start-from)
+		var c := Vector3(graph.center_x(to,id),y,start-to)
+		var mid := (a+c)*0.5
+		var heading := atan2(a.x-c.x,a.z-c.z)
+		var length := a.distance_to(c)
+		_put(b,0,mid-Vector3.UP*0.02,Vector3(width+1.5,0.03,length+0.3),Color("ad9f83"),heading)
+		_put(b,0,mid,Vector3(width,0.015,length+0.22),surface,heading)
+		if paved and posmod(roundi(from/2.5),5) in [0,1]:
+			_put(b,0,mid+Vector3.UP*0.012,Vector3(0.13,0.012,length),Color("e5cf93"),heading)
+		from = to
+
+func _fork_sign(node: Node3D, b: Array) -> void:
+	var p := Vector3(5.8,2.1,-33)
+	_put(b,0,p-Vector3.UP,Vector3(0.18,2.4,0.2),Color("846646"))
+	_put(b,0,p,Vector3(4.7,1.35,0.14),Color("315e56"))
+	var label := Label3D.new()
+	label.position = p + Vector3(0,0,0.09)
+	label.text = "ТРАССА  ↑\nЛАГЕРЬ  ↗"
+	label.font_size = 56
+	label.pixel_size = 0.008
+	label.outline_size = 0
+	node.add_child(label)
+
+func _story_camp(node: Node3D,b: Array,rng: RandomNumberGenerator) -> void:
+	var p := camp_position()
+	_put(b,0,p+Vector3(2,-0.025,0),Vector3(12,0.08,13),Color("baa588"))
+	_traveler(b,p,rng)
+	_block(node,p+Vector3.UP*0.9,Vector3(0.75,1.8,0.65),"npc")
+	var fire := p+Vector3(3,0,-1)
+	for i in 8:
+		var angle := i*TAU/8
+		_put(b,2,fire+Vector3(sin(angle)*0.6,0.12,cos(angle)*0.6),Vector3(0.45,0.3,0.4),Color("736b5e"))
+	_put(b,1,fire+Vector3.UP*0.45,Vector3(0.8,0.95,0.8),Color("f39549"))
+	_block(node,fire+Vector3.UP*0.4,Vector3(1.25,0.8,1.25),"fire")
+	for z in [-4,4]:
+		var tent := p+Vector3(5,1.25,z)
+		_put(b,1,tent,Vector3(3.9,2.5,4.1),Color("b67e50"))
+		_block(node,tent,Vector3(2,2.5,2))
 
 func _display(node: Node3D, batches: Array) -> void:
 	for i in batches.size():
@@ -216,8 +306,11 @@ func _display(node: Node3D, batches: Array) -> void:
 		inst.multimesh = _batch(shapes[i], batches[i])
 		node.add_child(inst)
 
-func _block(parent: Node3D, point: Vector3, size: Vector3) -> void:
+func _block(parent: Node3D, point: Vector3, size: Vector3, action := "") -> void:
 	var body := StaticBody3D.new()
+	body.set_meta("interaction", action)
+	if not action.is_empty():
+		preload("res://scripts/station/interaction_target.gd").attach(body, action)
 	body.collision_layer = 2
 	body.collision_mask = 0
 	var box := BoxShape3D.new()
@@ -340,6 +433,8 @@ func _landmark(b: Array, kind: String) -> void:
 		_put(b,0,Vector3(12.63,1.93,1.7),Vector3(0.12,1.35,2.05),trim)
 		_put(b,0,Vector3(12.54,1.93,1.7),Vector3(0.1,1.12,1.8),Color("889ea5"))
 		if kind == "Заправка":
+			_put(b,0,Vector3(12.36,1.05,1.7),Vector3(0.62,0.12,2.1),trim)
+			_put(b,0,Vector3(12.36,1.23,1.7),Vector3(0.42,0.26,0.5),Color("354944"))
 			_put(b,0,Vector3(9,3.36,0),Vector3(4.5,0.4,7),paint)
 			for z in [-2.2,2.2]:
 				_put(b,0,Vector3(9,1.58,z),Vector3(0.17,3.16,0.17),trim)
