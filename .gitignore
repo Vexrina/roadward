@@ -9,6 +9,7 @@
 /.agents/
 /.claude/
 /.codex/
+/addons/
 
 # Build caches and local editor state
 /bin/
