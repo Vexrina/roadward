@@ -14,7 +14,7 @@ func scenario() -> void:
 	game.journey.distance = car.distance
 	game._physics_process(1.0/60)
 	if not await follow(leg,arc,160): return
-	key(KEY_M)
+	toggle_map()
 	var wheel := InputEventMouseButton.new()
 	wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
 	wheel.pressed = true

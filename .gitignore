@@ -4,6 +4,7 @@
 
 # Generated Windows export
 /dist/
+/native/steam/~*
 
 # Local agent skills and configuration
 /.agents/

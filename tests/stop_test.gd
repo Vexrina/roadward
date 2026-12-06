@@ -36,6 +36,17 @@ func _run() -> void:
 	entrance.from = Vector3(11.5,0.88,-3.3)
 	entrance.to = Vector3(15,0.88,-3.3)
 	require(not physics.intersect_ray(entrance).is_empty(),"Wall beside the entrance remains solid")
+	car.position = Vector3(8, world.ground_height(8, -3.3), -3.3)
+	car._look = Vector2(PI/2, -0.22)
+	car._update_camera(0.0, false)
+	var eye := car._camera.global_position
+	entrance.from = Vector3(11.5,eye.y,eye.z)
+	entrance.to = Vector3(15,eye.y,eye.z)
+	var wall := physics.intersect_ray(entrance)
+	require(not wall.is_empty() and eye.x > car.position.x and wall.position.x-eye.x >= 0.49,
+		"Exterior camera keeps half a metre in front of station wall")
+	print("Station wall: car ", car.position, " camera ", eye, " wall ", wall.get("position"))
+	car.reset_pose(0.0)
 	var pickup_key := ""
 	for item in get_nodes_in_group("roadward_pickups"):
 		if item.item != "food" or item.legacy_key != "0/0": continue
@@ -70,10 +81,11 @@ func _run() -> void:
 	var id := "lookout:%d:8" % SEED
 	var edge := world.graph.stop_edge(id)
 	var point: Vector3 = world.graph.stops[id]
-	point.y = world.ground_height(point.x,point.z)
 	world.update_world(-point.z, 0, 9.0, point.x)
+	point.y = world.ground_height(point.x,point.z)
 	car.position = point + Vector3(6,0,2)
 	car.on_foot = true
+	car._update_camera(0.0, false)
 	car._camera.global_position = point + Vector3(0,1.6,2.4)
 	car._camera.look_at(point + Vector3.UP * 1.25)
 	await physics_frame

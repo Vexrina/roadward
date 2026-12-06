@@ -1,5 +1,6 @@
-﻿extends RefCounted
+extends RefCounted
 
+const POIS := ["Заправка", "Лагерь", "Смотровая", "Рыбацкий домик", "Гараж"]
 const LAYOUT_SCALE := 10.0
 const FORK := 450.0
 const CAMP := 1150.0
@@ -144,6 +145,16 @@ func _link_district(first: int) -> void:
 		_add("station/valley","station",near,Vector3.ZERO,near_pos)
 		var farm := Vector3(side*146,0,-86)*LAYOUT_SCALE
 		_add("station/farm","station","farm",Vector3.ZERO,farm)
+		for place: String in ["farm","valley"]:
+			var edge := "station/"+place
+			var lane: Curve3D = curves[edge]
+			var arc := 130.0 if place=="farm" else 155.0
+			var p := lane.sample_baked(arc)
+			var right := p.direction_to(lane.sample_baked(arc+1)).cross(Vector3.UP)
+			# Put each courtyard on the side facing away from the highway.
+			if right.x*p.x<0: right = -right
+			_stop("lodge:%d:%s" % [seed_value,place],edge,p+right*7.5)
+
 		_add("farm/ridge","farm",ridge,farm,nodes[ridge])
 		_town_roads(side,"farm",ridge,"orchard")
 		_town_roads(-side,near,market,"mill")
@@ -350,7 +361,17 @@ func connect_to_camp(point: Vector3) -> void:
 func stop_edge(id: String) -> String:
 	return _stop_edges.get(id,"")
 
+func station_position(id: String) -> Vector3:
+	var parts := id.split(":")
+	if parts.size()!=3 or parts[0]!="station" or parts[1]!=str(seed_value): return Vector3.INF
+	var location := parts[2].split("/")
+	if location.size()!=2 or not location[0].is_valid_int() or not location[1].is_valid_int(): return Vector3.INF
+	return highway_node(location[1].to_int()*2)
+
 func stop_name(id: String) -> String:
+	if id.begins_with("station:") and station_position(id).is_finite():
+		var pair := id.get_slice(":",2).split("/")
+		return POIS[posmod(pair[0].to_int()+pair[1].to_int(),5)]
 	if id.begins_with("event:"): return ENCOUNTERS.get(id.get_slice(":",1),"")
 	match id.get_slice(":",0):
 		"camp": return "Лагерь радистки"
@@ -361,7 +382,7 @@ func stop_name(id: String) -> String:
 func edge_name(id: String) -> String:
 	if id.begins_with("tile/"): return "Межпоселковая дорога"
 	if id.begins_with("upland/"): return "Нагорная дорога"
-	if edge_stops.has(id):
+	if edge_stops.has(id) and id not in ["station/farm","station/valley"]:
 		return stop_name(edge_stops[id][0])
 	if id.begins_with("road/"): return "Дорога по гребню"
 	if id.begins_with("south/"): return "Старая почтовая дорога"

@@ -49,16 +49,16 @@ func _test() -> void:
 	car.toggle_foot()
 	check(car.on_foot, "Exit")
 	for i in 180:
-		car._walk(1.0/60.0,Vector2.LEFT,false,false,false)
-	check(car._walk_pos.x>=1.17,"Car blocks walker")
+		car._walk(1.0/60.0,Vector2.RIGHT,false,false,false)
+	check(car._walk_pos.x<=-1.17,"Car blocks walker")
 	car._walk(0.1,Vector2.ZERO,false,false,true)
 	check(car._walk_pos.y>0, "Jump")
 	for i in 3600:
-		car._walk(1.0/60.0,Vector2.RIGHT,true,false,false)
+		car._walk(1.0/60.0,Vector2.LEFT,true,false,false)
 	check(is_zero_approx(car._walk_pos.y), "Landing")
 	check(car._walk_pos.length()>300 and not car.toggle_foot(), "Walking beyond shoulder and boarding distance")
 	for i in 3600:
-		car._walk(1.0/60.0,Vector2.LEFT,true,false,false)
+		car._walk(1.0/60.0,Vector2.RIGHT,true,false,false)
 	check(car.toggle_foot() and not car.on_foot,"Return to car")
 	car.reset_pose(450)
 	check(car.distance==450 and car.position.z==-450 and is_zero_approx(car.position.x),"Restore pose")
@@ -68,13 +68,14 @@ func _test() -> void:
 	check(is_zero_approx(car.speed) and is_equal_approx(car.distance, parked), "Paused motion")
 	car.cockpit = true
 	car._update_camera(1.0,true)
-	check(not car._windows[0].visible and car._camera.position.distance_to(Vector3(-0.44,1.49,0.12)) < 0.15, "Driver eye position")
+	check(not car._windows[0].visible and car.to_local(car._camera.global_position).distance_to(car.DRIVER_EYE) < 0.15, "Driver eye position")
 	car.night_lights(true)
 	check(car._lights[0].visible, "Headlights")
 	car.sync_passenger(1900.0, 17.0, -2.0)
 	check(car.distance==1900 and car.speed==17.0 and car.position.x==-2.0,"Passenger sync")
 	car.set_paint(Color.RED)
 	check(car._paint.albedo_color.is_equal_approx(Color.RED), "Vehicle customization")
+	car.set_environment_sample({"sound":0.65})
 	car.sync_appearance(2, 0, "Белая лайка", "Степь", 23, 3, "Дождь")
 	check(car._pet_model.visible and car._upgrades[2].visible and car._radio_on and car._lights[1].visible, "Dog, cabin upgrades, music and night lighting")
 	car.drive(0.016,true)
@@ -106,23 +107,24 @@ func _test() -> void:
 	collider.shape = shape
 	wall.add_child(collider)
 	root.add_child(wall)
-	wall.position = Vector3(4.0,1.3,0)
+	wall.position = Vector3(-4.0,1.3,0)
 	await physics_frame
 	await physics_frame
 	for i in 35:
-		car._walk(1.0/60.0,Vector2(1,-1),true,false,false)
-	check(car._walk_pos.x < 3.5 and car._walk_pos.z < -1.0,"Wall blocks and slides diagonal walker")
+		car._walk(1.0/60.0,Vector2(-1,-1),true,false,false)
+	check(car._walk_pos.x > -3.5 and car._walk_pos.z < -1.0,"Wall blocks and slides diagonal walker")
 	car.reset_pose(0.0)
-	car.rotation.y = -PI/2
+	car.rotation.y = PI/2
 	for i in 120:
 		car._advance(1.0/60,1,0,0)
-	check(car.position.x > 0.3 and car.position.x < 1.5 and car.speed < 0.2,"Bumper stops at wall (x=%f, v=%f)" % [car.position.x,car.speed])
+	check(car.position.x < -0.3 and car.position.x > -1.5 and car.speed < 0.2,"Bumper stops at wall (x=%f, v=%f)" % [car.position.x,car.speed])
 	wall.free()
 	for music in [false,true]:
 		var stream := car._make_sound(music)
 		check(stream.data.size()==stream.loop_end*2 and stream.loop_end>0, "Bounded sound loop")
 	check(car.find_children("*","",true,false).size()==nodes_before, "No node growth")
 	test_route_motion(car)
+	await test_suspension(car)
 	car.free()
 	# Let the audio mixer release queued playbacks after the vehicle leaves the tree.
 	await create_timer(0.25).timeout
@@ -130,10 +132,75 @@ func _test() -> void:
 		print("PASS vehicle drive, walk, camera, passenger, paint, lights, sound")
 	quit(0 if failures.is_empty() else 1)
 
+func test_suspension(car: Vehicle) -> void:
+	# A raised layer-4 deck catches the rays two metres above the test ground.
+	var deck := StaticBody3D.new()
+	deck.collision_layer = 4
+	var collider := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(30, 0.2, 160)
+	collider.shape = shape
+	deck.add_child(collider)
+	root.add_child(deck)
+	deck.position = Vector3(0, 1.9, -60)
+	await physics_frame
+	await physics_frame
+	car.reset_pose(0.0)
+	car.position.y = 3.5
+	for i in 12:
+		car._advance(1.0 / 60.0, 1.0, 0.0, 1.0)
+	check(car.wheel_contacts == 0 and is_zero_approx(car.speed) and car.position.y < 3.5,
+		"Airborne wheels receive no traction and the sprung mass falls")
+	for i in 180:
+		car._advance(1.0 / 60.0, 0.0, 1.0, 0.0)
+	check(car.wheel_contacts == 4 and absf(car.position.y - 2.0) < 0.015,
+		"Four contact rays settle on the visible test deck")
+	for i in 180:
+		car._advance(1.0 / 60.0, 1.0, 0.0, 0.0)
+	var launch := car.speed
+	var brake_at := car.distance
+	for i in 180:
+		car._advance(1.0 / 60.0, 0.0, 1.0, 0.0)
+	var stopping := car.distance - brake_at
+	check(launch > 12.0 and car.speed == 0.0 and stopping > 5.0 and stopping < 30.0,
+		"Deck acceleration and emergency stop")
+	var radii: Array[float] = []
+	for entry_speed: float in [4.0, 20.0]:
+		car.reset_pose(45.0)
+		car.position.y = 2.0
+		for i in 60:
+			car.speed = entry_speed
+			car._advance(1.0 / 60.0, 0.0, 0.0, 1.0)
+		radii.append(Vehicle.WHEELBASE / tan(car.actual_steer_angle))
+		check(is_equal_approx(car._steering_wheel.rotation.z, -car.actual_steer_angle * 4.2)
+			and is_equal_approx(car._wheels[0].basis.x.z, sin(car.actual_steer_angle)),
+			"Cabin and front axle display the effective steering angle")
+	check(radii[1] > 4.0 * radii[0], "High-speed turning radius reflects available tyre grip")
+	car.reset_pose(45)
+	car.position.y = 2.0
+	car.speed = -2.0
+	var old_spin := car._spin
+	car._advance(1.0 / 60.0, 0, 0, 0)
+	check(is_equal_approx(angle_difference(old_spin, car._spin), car.traveled_length / car.config.wheel_radius),
+		"Reverse tyre rotation follows signed travel")
+	print("Ray suspension: 3 s launch %.2f m/s; stop %.2f m; turn radii at 4/20 m/s %.2f/%.2f m" % [
+		launch, stopping, radii[0], radii[1]])
+	deck.free()
+
 func test_route_motion(car: Vehicle) -> void:
 	var road := TestRoad.new()
 	car.road_world = road
 	car.speed_limit_factor = 1.0
+	road.grade = -0.09
+	car.reset_pose(0.0)
+	var min_contacts := 4
+	for tick in 240:
+		car.speed = 15.0
+		car._advance(1.0/60,0,0,0)
+		if tick >= 60:
+			min_contacts = mini(min_contacts, car.wheel_contacts)
+	check(min_contacts == 4, "Suspension keeps four contacts on sustained nine percent descent")
+	road.grade = 0.0
 	var j := Journey.new()
 	# Produced by the save_game writer from the v0.2.0 tag.
 	check(j.load_game("res://tests/fixtures/journey_v020.json"), "Load real v0.2.0 save")
@@ -342,10 +409,10 @@ func _test_controls(car: Vehicle) -> void:
 	car.speed = 18.0
 	car.camera_shake_enabled = true
 	car._update_camera(0.1,true)
-	var shake_y := car._camera.position.y
+	var eye := car.smoothed_head()
 	car.camera_shake_enabled = false
 	car._update_camera(0.1,true)
-	check(not is_equal_approx(shake_y,car._camera.position.y),"Disable camera shake")
+	check(car._camera.global_position.distance_to(eye) < 0.13, "Seated camera tracks the damped head")
 	car.toggle_foot()
 	for i in 22: car.drive(0.1,true)
 	check(car.on_foot, "Finish braking before walking")
@@ -360,7 +427,7 @@ func _test_controls(car: Vehicle) -> void:
 	_button(JOY_BUTTON_LEFT_STICK,false)
 	_button(JOY_BUTTON_B,true)
 	car.drive(0.1,true)
-	check(running > 0.5 and is_equal_approx(car._camera.position.y,1.08),"Run and crouch on foot")
+	check(running > 0.5 and absf(car.to_local(car._camera.global_position).y - 1.08) < 0.02,"Run and crouch on foot")
 	_button(JOY_BUTTON_B,false)
 	_button(JOY_BUTTON_A,true)
 	car.drive(0.1,true)

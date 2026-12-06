@@ -26,6 +26,8 @@ func press_e() -> void:
 	event.physical_keycode = KEY_E
 	event.pressed = true
 	game._input(event)
+	event.pressed = false
+	game._input(event)
 
 func control(action: String, strength: float) -> void:
 	if strength > 0:
@@ -124,6 +126,18 @@ func drive_to(goal: float, branch: bool) -> void:
 	print("Drive ",goal," reached ",car.position," segment ",game.journey.segment_id)
 
 func walk_to(feet: Vector3) -> void:
+	var target: Vector3 = car.to_local(feet)
+	var origin: Vector3 = car._walk_pos
+	# Walk around the parked wagon when the destination is across the cabin.
+	if origin.x * target.x < 0 and absf(target.x) > 1.2:
+		var crossing_z := lerpf(origin.z, target.z, -origin.x / (target.x - origin.x))
+		if absf(crossing_z) < 2.7:
+			var end_z := 2.9 if origin.z + target.z >= 0 else -2.9
+			await walk_leg(car.to_global(Vector3(signf(origin.x) * 1.7, 0, end_z)))
+			await walk_leg(car.to_global(Vector3(signf(target.x) * 1.7, 0, end_z)))
+	await walk_leg(feet)
+
+func walk_leg(feet: Vector3) -> void:
 	feet.y = game.world.ground_height(feet.x,feet.z)
 	for i in 440:
 		var delta: Vector3 = car.to_local(feet) - car._walk_pos
@@ -159,7 +173,7 @@ func talk(npc: Vector3) -> bool:
 	return require(game.page == "dialogue", "E opens conversation")
 
 func board() -> void:
-	await walk_to(car.to_global(Vector3(2.2,0,0.4)))
+	await walk_to(car.to_global(Vector3(-2.2,0,0.4)))
 	aim(car.to_global(Vector3(0,1.1,0)))
 	press_e()
 	require(not car.on_foot, "Board car")
@@ -169,7 +183,8 @@ func _run() -> void:
 	game.journey = Trip.new()
 	root.add_child(game)
 	await process_frame
-	game.start_trip(false)
+	game.journey.new_game(false)
+	game.begin()
 	game.set_physics_process(false)
 	car = game.car
 	await scenario()
@@ -210,8 +225,13 @@ func scenario() -> void:
 	await walk_to(npc + Vector3(2,0,-2.5))
 	aim(npc + Vector3(3,0.4,-1))
 	var hour: float = game.journey.hour
+	var prediction: Dictionary = game.journey.sleep_preview("ground")
+	game.journey.sleep_cancel()
 	press_e()
-	if not require(is_equal_approx(game.journey.hour, fposmod(hour + 4, 24)) and game.journey.energy == 100,"Rest at campfire"): return
+	if not require(game.page == "sleep" and game.journey.hour == hour,"Review campfire sleep before committing"): return
+	game.body.find_child("ConfirmSleep", true, false).pressed.emit()
+	if not require(is_equal_approx(game.journey.hour, fposmod(hour + prediction.hours, 24))
+			and is_equal_approx(game.journey.restedness,prediction.after),"Rest at campfire"): return
 	await walk_to(npc + Vector3(-2,0,-2.5))
 	if game.page == "dialogue": game.choose_reply("leave")
 	await board()

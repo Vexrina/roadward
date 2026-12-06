@@ -31,19 +31,23 @@ func _run() -> void:
 	var start_button = game.body.find_children("*","Button",true,false)[0]
 	start_button.pressed.emit()
 	check(game.playing, "Start button failed")
+	check(not game.journey.prival_act.is_empty() and is_instance_valid(game.town),"Campaign arrival")
+	game.journey.new_game(false)
+	game.begin()
 	await station_trip(game)
-	game.start_trip(false)
+	game.journey.new_game(false)
+	game.begin()
 	var inventory_key := InputEventKey.new()
 	inventory_key.pressed = true
 	inventory_key.physical_keycode = KEY_TAB
 	game._input(inventory_key)
-	check(game.page == "inventory" and game.pack_text().contains(str(game.journey.water)), "Tab opens backpack")
+	check(game.page == "field" and game.pack_text().contains(str(game.journey.water)), "Tab opens backpack")
 	check(not game.menu_actions().has("explore"), "Bulk looting is disabled")
 	game.journey.hydration = 45
 	var bottles: int = game.journey.water
 	game.take_action("drink")
 	check(game.journey.water == bottles-1 and game.journey.hydration == 95, "Drink carried water")
-	game._input(inventory_key)
+	check(game.page.is_empty() and game.car.driver.active_action == "drink", "Drinking closes backpack and starts gesture")
 	var lake: Vector2 = game.world._lake_for(Vector2i.ZERO)
 	game.car.position = Vector3(lake.x,game.world.ground_height(lake.x,lake.y),lake.y)
 	game.update_location()
@@ -59,7 +63,8 @@ func _run() -> void:
 	game.show_page("journal")
 	game.show_page("map")
 	await process_frame
-	game.open_album("records",0)
+	game.field_tab = "collections"
+	game.show_page("field")
 	if DisplayServer.get_name() != "headless":
 		var photo_key := "test_%d" % OS.get_process_id()
 		var saved:bool = await game.Album.capture(root,game.hud,photo_key)
@@ -75,12 +80,16 @@ func _run() -> void:
 		exit_key.physical_keycode = KEY_E
 		exit_key.pressed = true
 		game._input(exit_key)
+		game._physics_process(1.0/60)
+		check(absf(game.car.speed)>1 and not game.car.exit_pending,"Holding E must preserve momentum")
+		exit_key.pressed = false
+		game._input(exit_key)
 		check(game.car.exit_pending and not game.car.on_foot, "Exit was not queued")
 		game._physics_process(1.0/60)
 		check(absf(game.car.speed) < absf(velocity) and not game.car.on_foot, "Expected gradual braking")
 		for i in 150: game._physics_process(1.0/60)
 		check(game.car.on_foot and not game.car.exit_pending and game.car.speed == 0.0, "Queued exit did not complete")
-		game._input(exit_key)
+		press_e(game)
 		check(not game.car.on_foot, "Could not reboard after automatic stop")
 	check(game.car.toggle_foot(), "Could not exit")
 	check(game.car.toggle_foot(), "Could not return")
@@ -117,6 +126,8 @@ func press_e(game) -> void:
 	var event := InputEventKey.new()
 	event.physical_keycode = KEY_E
 	event.pressed = true
+	game._input(event)
+	event.pressed = false
 	game._input(event)
 
 func aim(game, feet: Vector3, object: Vector3) -> void:
@@ -179,8 +190,9 @@ func station_trip(game) -> void:
 	aim(game,rear,car.cargo_tray.global_position)
 	press_e(game)
 	check(car.trunk_open and trip.trunk_fuel == 25 and trip.held_fuel == 0,"Stow can")
-	aim(game,car.position + Vector3(2.2,0,0),car.position + Vector3(0,1.1,0))
+	aim(game,car.to_global(Vector3(-2.2,0,0)),car.to_global(Vector3(0,1.1,0)))
 	press_e(game)
+	check(not car.on_foot,"Board through driver's door")
 	trip.travel(250)
 	car.reset_pose(trip.distance)
 	check(trip.save_game(),"Save after driving")

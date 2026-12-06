@@ -1,4 +1,4 @@
-﻿extends Control
+extends Control
 
 const Road = preload("res://scripts/world/world.gd")
 const PAPER := Color("#e8e4ce")
@@ -9,6 +9,7 @@ const CAR := Color("#ffca78")
 const INK := Color("#263a36")
 
 var graph: RefCounted
+var prival := false
 var branch := 0
 var destination := -1
 var _car := Vector3.ZERO
@@ -25,6 +26,42 @@ var _toward_camp := {}
 var _cost := {}
 var _settled := {}
 var _graph_size := 0
+var _paper := false
+var _explored := {}
+var _navigation := ""
+
+func set_paper(explored_edges: Dictionary) -> void:
+	_paper = true
+	_explored = explored_edges
+	_navigation = ""
+	queue_redraw()
+
+func set_navigation(mode: String) -> void:
+	_paper = false
+	_navigation = mode
+	queue_redraw()
+
+func shows_road(id: String) -> bool:
+	return not _paper or id == _edge or _explored.has(id)
+
+func _navigation_caption() -> String:
+	match _navigation:
+		"course":
+			var bearing := posmod(roundi(rad_to_deg(-_heading)), 360)
+			return "Курс %03d°" % bearing
+		"junctions":
+			var nearest := INF
+			# Panning the sheet must not change the junction reported to the driver.
+			for road: String in graph.local_edges(_car, 5000.0, false):
+				for id: String in graph.endpoints[road]:
+					if graph.adjacency[id].size() >= 3:
+						var distance := _car.distance_to(graph.nodes[id])
+						if distance <= 5000.0: nearest = minf(nearest, distance)
+			if is_inf(nearest): return "Перекрёстки поблизости не найдены"
+			return "Ближайший перекрёсток · %d м" % roundi(nearest)
+		"marks":
+			return "Отметки остановок · %d" % _visits.size()
+	return ""
 
 func _ready() -> void:
 	clip_contents = true
@@ -143,6 +180,8 @@ func _draw() -> void:
 	var junctions := {}
 	var places: Array[String] = []
 	for road: String in nearby:
+		var route_only := not shows_road(road)
+		if route_only and not _route_home.has(road): continue
 		var curve: Curve3D = graph.curves[road]
 		var length := curve.get_baked_length()
 		var count := maxi(2, ceili(length * _scale / 6))
@@ -151,32 +190,43 @@ func _draw() -> void:
 			points.append(_screen(curve.sample_baked(length * i / count), area))
 		for i in count:
 			if area.intersects(Rect2(points[i], points[i + 1] - points[i]).abs().grow(3)):
-				draw_line(points[i], points[i+1], HOME if _route_home.has(road) else (ASPHALT if road == "main" or road == "approach" or road.begins_with("trunk/") else DIRT), 3 if road == _edge else 2, true)
+				if not route_only or i % 2 == 0:
+					draw_line(points[i], points[i+1], HOME if _route_home.has(road) else (ASPHALT if road == "main" or road == "approach" or road.begins_with("trunk/") else DIRT), 3 if road == _edge else 2, true)
 		if _route_home.has(road):
 			var mid := floori(count * 0.5)
 			if area.grow(-8).has_point(points[mid]):
 				var direction := (points[mid+1] - points[mid]).normalized()
 				if _route_home[road] == graph.endpoints[road][0]: direction = -direction
 				_arrow(points[mid], direction, 5, HOME)
+		if route_only: continue
 		for node_id: String in graph.endpoints[road]:
 			if graph.adjacency[node_id].size() >= 3:
 				junctions[node_id] = graph.nodes[node_id]
 		for id: String in graph.edge_stops.get(road, []):
-			places.append(id)
+			if _navigation != "marks" or _visits.has(id): places.append(id)
 	for point: Vector3 in junctions.values():
 		var marker := _screen(point, area)
 		if area.grow(-4).has_point(marker):
-			draw_circle(marker, 4, PAPER, true, -1, true)
+			draw_circle(marker, 6 if _navigation == "junctions" else 4, CAR if _navigation == "junctions" else PAPER, true, -1, true)
 	var labels: Array[Rect2] = []
+	if prival:
+		var square := _screen(Vector3(31,0,13),area)
+		if area.grow(-6).has_point(square): _place_label("Привал · площадь",square,area,labels)
 	# Keep the known camp visible at the map margin when it is off the sheet.
 	if _camp_known:
 		for id: String in graph.edge_stops.get("camp", []):
 			if id not in places: places.append(id)
+	for id: String in _visits:
+		if id.begins_with("station:"): places.append(id)
 	for id in places:
+		var place: Vector3 = graph.station_position(id) if id.begins_with("station:") else graph.stops[id]
+		if not place.is_finite(): continue
 		var camp: bool = graph.stop_edge(id) == "camp"
-		var point := _screen(graph.stops[id], area)
+		var point := _screen(place, area)
 		var visited := int(_visits.get(id, 0))
 		var name_text: String = graph.stop_name(id)
+		if id.begins_with("lodge:") and id.ends_with(":farm"): name_text += " у фермы"
+		if id.begins_with("lodge:") and id.ends_with(":valley"): name_text += " в долине"
 		var visible_area := area.grow(-8)
 		if not visible_area.has_point(point):
 			if not (camp and _camp_known): continue
@@ -184,7 +234,7 @@ func _draw() -> void:
 			var half := visible_area.size / 2
 			point = area.get_center() + offset / maxf(absf(offset.x) / half.x, absf(offset.y) / half.y)
 			_arrow(point, offset.normalized(), 6, HOME)
-			name_text += " · %d м" % roundi(_car.distance_to(graph.stops[id]))
+			name_text += " · %d м" % roundi(_car.distance_to(place))
 		else:
 			draw_circle(point, 5, HOME if camp else CAR, true, -1, true)
 		if visited > 0: name_text += " · ✓" if id.begins_with("event:") else " · ×%d" % visited
@@ -203,8 +253,10 @@ func _draw() -> void:
 	draw_string(ThemeDB.fallback_font, rule + Vector2(0,-6), "%d м" % scale_m, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, PAPER)
 	draw_rect(Rect2(0, area.end.y, size.x, 42), INK)
 	var caption: String = graph.edge_name(_edge) if graph.curves.has(_edge) else ""
+	if not _navigation.is_empty():
+		caption = _navigation_caption() + " · " + caption
 	if destination >= 0:
-		caption += " · Поручение: %s, %.2f км" % [Road.poi_kind(destination, branch), destination * 0.25]
+		caption += " · Поручение: %s, %.2f км" % [Road.poi_kind(destination, branch), destination * preload("res://scripts/journey/journey.gd").STOP / 1000.0]
 	draw_string(ThemeDB.fallback_font, Vector2(8, area.end.y + 16), caption, HORIZONTAL_ALIGNMENT_LEFT, size.x - 16, 14, PAPER)
 	var help := "Колесо — масштаб · перетащите карту"
 	if _camp_known: help += " · стрелки к лагерю"

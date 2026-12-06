@@ -3,14 +3,14 @@ extends "res://tests/branch_trip.gd"
 func scenario() -> void:
 	game.journey.route_seed = SEED
 	game.begin()
-	key(KEY_M)
+	toggle_map()
 	await process_frame
 	if DisplayServer.get_name() != "headless":
 		await RenderingServer.frame_post_draw
 		if "--capture-map" in OS.get_cmdline_user_args():
 			var path := ProjectSettings.globalize_path("res://dist/Roadward-route-map.png")
 			require(root.get_texture().get_image().save_png(path)==OK,"Save in-game map")
-	key(KEY_M)
+	toggle_map()
 	if not await follow(["south/station"],0,150,false,true): return
 	if not require(car.position.z>125 and game.world.last_index<0,"Road and terrain continue behind the station"): return
 	if not await follow(["south/station"],150,0,true): return

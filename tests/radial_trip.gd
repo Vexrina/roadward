@@ -16,8 +16,16 @@ func scenario() -> void:
 	if car.to_local(point).x<0:
 		await walk_to(car.to_global(Vector3(2.2,0,3.8)))
 		await walk_to(car.to_global(Vector3(-2.2,0,3.8)))
+	# A roadside trader can walk away from the map pin before we arrive.
+	var encounter
+	for target in get_nodes_in_group("roadward_interactable"):
+		if target.kind=="encounter" and target.get_parent().get_meta("stop_id","")==id:
+			encounter = target
+			break
+	if not require(is_instance_valid(encounter),"Southern encounter loaded"): return
+	point = encounter.global_position
 	await walk_to(point+point.direction_to(car.position)*2.1)
-	aim(point+Vector3.UP)
+	aim(encounter.global_position)
 	press_e()
 	if not require(game.page=="actions" and game.journey.current_stop_id==id,"E opens the southern encounter"): return
 	var kind: String = game.journey.event_kind()
@@ -29,7 +37,7 @@ func scenario() -> void:
 	game.restore_trip()
 	if not require(car.route_pose().edge_id==edge and game.journey.events_done.get(id)==kind and not game.menu_actions().has(action),"Restore southern encounter exactly once"): return
 	print("Southern encounter ",id," at ",point," resolved by ",action)
-	key(KEY_M)
+	toggle_map()
 	var wheel := InputEventMouseButton.new()
 	wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
 	wheel.pressed = true

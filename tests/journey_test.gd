@@ -94,9 +94,7 @@ func _initialize() -> void:
 		restored.interior_level = 3
 		check(restored.load_game(save_path) and restored.interior_level == 0, "Early prototype save migration")
 		check(restored.route_seed == 107 and restored.segment_id == "main" and restored.car_x == 0 and restored.camp_stories.is_empty(), "Pre-graph save resumes on the original road")
-	for suffix in ["", ".bak", ".tmp"]:
-		if FileAccess.file_exists(save_path + suffix):
-			DirAccess.remove_absolute(save_path + suffix)
+	remove_test_save()
 	j.new_game(true)
 	check(j.endless and j.chapter == 0 and j.records.is_empty() and not j.actions().has("talk"), "Independent new journey")
 	check(j.collection_pages("photos") == 1 and j.collection_text("photos") == "Пока нет записей.", "Empty collection")
@@ -114,6 +112,14 @@ func _initialize() -> void:
 		j.travel(j.STOP)
 	check(j.collection_pages("photos") == 2 and j.collection_text("photos", 1).split("\n").size() == 2 and j.collection_text("photos", 99).contains("№7"), "Bounded photo album pages")
 	test_roadside()
+	var serviced := Journey.new()
+	serviced.parts = 1
+	serviced.act("tires_winter")
+	check(serviced.parts==0 and serviced.tire_type=="winter","Fit winter tires")
+	check(serviced.save_game(save_path),"Save installed tires")
+	var loaded := Journey.new()
+	check(loaded.load_game(save_path) and loaded.tire_type=="winter","Restore installed tires")
+	remove_test_save()
 	j.distance = j.STOP
 	j.camp_distance = j.STOP
 	for edge: String in ["camp", "road/2", "shelter/8"]:
@@ -125,6 +131,12 @@ func _initialize() -> void:
 	print("Journey checks: ", failures.size(), " failed")
 	quit(0 if failures.is_empty() else 1)
 
+func wait_for_weather(j: Journey, label: String) -> void:
+	for i in 14400:
+		if j.local_conditions().weather == label: return
+		j._advance_clock(5.0 / 60.0)
+	check(false, "Fixture never reached " + label)
+
 func test_roadside() -> void:
 	var j := Journey.new()
 	j.travel(j.STOP)
@@ -135,6 +147,7 @@ func test_roadside() -> void:
 	check(j.fuel == minf(100.0, fuel_before + 25.0) and j.meals == 0 and j.event_hint().is_empty(), "Barter resolved exactly once")
 	j.travel(j.STOP)
 	var water_before := j.water
+	wait_for_weather(j,"Дождь")
 	var before := j.elapsed
 	check(j.event_kind() == "weather" and j.speed_factor() < 1 and j.journal_text().contains("Дождь"), "Weather slows approach with journal hint")
 	j.act("shelter")
@@ -154,6 +167,7 @@ func test_roadside() -> void:
 	restored.travel(-restored.STOP)
 	check(restored.event_kind().is_empty(), "Resolved weather persisted")
 	j.travel(j.STOP)
+	wait_for_weather(j,"Ясно")
 	check(j.fishing_spot.is_empty() and j.event_kind() == "breakdown", "Leaving fishing and finding driver")
 	var coins_before := j.coins
 	j.act("help_driver")
@@ -172,6 +186,9 @@ func test_roadside() -> void:
 	check(j.speed_factor() < 1 and j.journal_text().contains("фляги"), "Soft dehydration")
 	j.act("drink")
 	check(j.hydration == 60 and j.speed_factor() == 1, "Recover with drinking water")
+	remove_test_save()
+
+func remove_test_save() -> void:
 	for suffix in ["", ".bak", ".tmp"]:
 		if FileAccess.file_exists(save_path + suffix):
 			DirAccess.remove_absolute(save_path + suffix)

@@ -1,7 +1,9 @@
 extends Node3D
 
 const PROMPTS := {
-	"npc":"Радистка Нина · E — поговорить", "fire":"Костёр · E — отдохнуть 4 часа",
+	"npc":"Радистка Нина · E — поговорить", "fire":"Костёр · E — устроиться на ночлег",
+	"bed":"Кровать · E — устроиться на ночлег", "chair":"Скамья · E — прилечь",
+	"tent":"Палатка со спальником · E — устроиться на ночлег",
 	"pump":"Колонка · E — заправить до +50% за 3 монеты",
 	"poor_pump":"Колонка · не хватает монет (нужно 3)",
 	"far":"Колонка · подъедьте ближе (3 монеты за заправку)",
@@ -13,6 +15,10 @@ const PROMPTS := {
 	"store":"Багажник · E — положить канистру", "take":"Канистра · E — достать канистру",
 	"pour":"Машина · E — долить бензин из канистры", "board":"Машина · E — сесть"
 }
+
+const Memory = preload("res://scripts/station/stop_memory.gd")
+const Catalog = preload("res://scripts/station/loot_catalog.gd")
+const Act = preload("res://scripts/prival/prival_act.gd")
 
 var action := ""
 var kind := ""
@@ -67,7 +73,10 @@ func _ready() -> void:
 	add_to_group("roadward_interactable")
 
 func interaction_prompt() -> String:
-	if action == "pickup": return get_parent().label(journey) + " · E — подобрать"
+	if action == "local_story": return str(get_parent().get_meta("title","Местная история")) + " · E — прочитать"
+	if action == "pickup":
+		if get_parent().item.is_empty(): return "Пустой контейнер · E — оставить вещь"
+		return get_parent().label(journey) + " · E — подобрать"
 	if action=="encounter": return car.road_world.graph.stop_name(stop_id)+" · E — осмотреться"
 	if action == "visit_stop":
 		if journey.signed_stop_id == stop_id:
@@ -77,13 +86,62 @@ func interaction_prompt() -> String:
 		return "Книга путников · E — оставить первую запись"
 	if kind == "traveler":
 		var title: String = journey.PEOPLE[journey.chapter] if not journey.endless and journey.chapter < journey.PEOPLE.size() else "Путник"
+		if not journey.prival_act.is_empty() and not journey.prival_act.cargo:
+			title = "Путник"
+		elif Act.waybill_pending(journey):
+			title = "Дежурный почты" if journey.at_stop() and journey.stop_number() == 1 else "Путник"
 		return title + " · E — поговорить"
 	return PROMPTS.get(action, "")
 
-func interact() -> void:
+const ICONS := {
+	"npc":"☏", "traveler":"☏", "fire":"☀", "pump":"◈", "buy":"¤",
+	"bed":"☀", "chair":"☀", "tent":"☀",
+	"open":"↥", "close":"↧", "store":"↓", "take":"↑", "pour":"◉", "board":"↪",
+	"local_story":"✎", "pickup":"＋", "visit_stop":"✎", "encounter":"◇"
+}
+
+func get_actions() -> Array:
+	if not ICONS.has(action): return []
+	if action == "fire":
+		return [{"id":"sleep/ground","label":"Лечь у костра","icon":ICONS.fire}]
+	if action in ["bed","chair","tent"]:
+		return [{"id":"sleep/"+action,"label":"Устроиться на ночлег","icon":ICONS[action]}]
+	if action == "pickup":
+		var slot = get_parent()
+		if not slot.is_visible_in_tree(): return []
+		var rev: int = slot.revision(journey)
+		if not slot.item.is_empty():
+			return [{"id":"collect/%d"%rev, "label":"Подобрать · " + slot.label(journey), "icon":"＋"}]
+		var choices := []
+		if slot.depositable():
+			for item_id: String in Memory.available(journey):
+				choices.append({"id":"leave/%d/%s"%[rev,item_id], "label":"Оставить · "+Catalog.label(item_id), "icon":"↓"})
+		return choices
+	var prompt := interaction_prompt()
+	var primary := {"id":action, "label":prompt.get_slice(" · E — ",1).capitalize(), "icon":ICONS[action]}
+	if action == "pour": primary.hold_time = 1.0
+	return [primary]
+
+func interact(player = null, action_id: String = "") -> void:
+	if car == null or journey == null or (player != null and player != car): return
+	var expected := action if action_id.is_empty() else action_id
+	select(car, journey)
+	if action == "pickup":
+		if expected == "pickup" and action_id.is_empty() and not get_parent().item.is_empty():
+			expected = "collect/%d"%get_parent().revision(journey)
+		if not get_actions().any(func(a): return a.id == expected): return
+		var rev := expected.get_slice("/",1).to_int()
+		if expected.begins_with("collect/"):
+			feedback = get_parent().collect(journey,rev)
+		else:
+			feedback = get_parent().leave(journey,expected.get_slice("/",2),rev)
+		return
+	if action != expected or get_actions().is_empty(): return
 	match action:
-		"pickup":
-			feedback = get_parent().collect(journey)
+		"local_story":
+			var id := str(get_parent().get_meta("stop_id",""))
+			if not id.is_empty() and journey.current_stop_id == id: journey.record_stop_visit(id)
+			feedback = str(get_parent().get_meta("story",""))
 		"visit_stop":
 			var already_signed: bool = journey.signed_stop_id == stop_id
 			var count: int = journey.record_stop_visit(stop_id)
@@ -94,8 +152,6 @@ func interact() -> void:
 				feedback = "%s. Вы впервые расписались в книге путников." % place
 			else:
 				feedback = "%s. Вы нашли свою подпись и отметили возвращение. Визитов: %d." % [place, count]
-		"fire":
-			journey.act("rest")
 		"npc":
 			journey.begin_camp_conversation()
 		"pump":

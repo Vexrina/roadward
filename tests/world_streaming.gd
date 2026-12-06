@@ -72,7 +72,12 @@ func test_graph(graph: RefCounted) -> void:
 		if not (id.begins_with("lookout:") or id.begins_with("lodge:")): continue
 		var edge: String = graph.stop_edge(id)
 		var tip: String = graph.endpoints[edge][1]
-		check(visited.has(tip) and graph.adjacency[tip].size() == 1,"Reachable dead end "+id)
+		if edge in ["station/farm","station/valley"]:
+			var anchor: Vector3 = graph.stops[id]
+			var road: Curve3D = graph.curves[edge]
+			check(visited.has(tip) and absf(road.get_closest_point(anchor).distance_to(anchor)-7.5)<0.05,"Reachable roadside lodge "+id)
+		else:
+			check(visited.has(tip) and graph.adjacency[tip].size() == 1,"Reachable dead end "+id)
 	var current := "main/2"
 	for edge: String in ["road/2","road/3","road/4","shelter/4","loop/2","trunk/6","trunk/5","trunk/4","trunk/3","trunk/2"]:
 		var ends: Array = graph.endpoints[edge]
@@ -135,12 +140,51 @@ func test_radius() -> void:
 	check(story.stops[id]==restored.stops[id],"Event regeneration independent of approach order")
 	print("Radial generation: four compass directions and diagonal, 930 km / 1010 km, persistent event ",id)
 
+func test_contacts(world: Node3D) -> void:
+	var peak_gap := 0.0
+	var max_bank := 0.0
+	var samples := 0
+	var remembered := {}
+	check(absf(world.ground_height(0,0)) < 0.001,"Station junction elevation")
+	for leg: Array in [["approach",125.0],["camp",0.0],["camp",185.0],["road/2",480.0],["south/mill/bridge",0.0],["south/mill/bridge",32.0],["approach",125.0]]:
+		var id: String = leg[0]
+		var curve: Curve3D = world.graph.curves[id]
+		var arc: float = leg[1]
+		var point := curve.sample_baked(arc)
+		var before: float = world.ground_height(point.x,point.z)
+		world.update_world(-point.z,0,9,point.x)
+		await physics_frame
+		check(absf(before-world.ground_height(point.x,point.z)) < 0.001,"Loaded and unloaded height at "+id)
+		await physics_frame
+		var right := point.direction_to(curve.sample_baked(arc+1)).cross(Vector3.UP)
+		for offset: float in [-13,-7,-3,0,2,7,13]:
+			for shift: float in [-0.21,0.0,0.21]:
+				var sample := point+right*offset+Vector3.BACK*shift
+				var surface: Dictionary = world.surface_at(sample.x,sample.z,id)
+				var top := Vector3(sample.x,surface.height+10,sample.z)
+				var ray := PhysicsRayQueryParameters3D.create(top,top-Vector3.UP*20,4)
+				var hit := world.get_world_3d().direct_space_state.intersect_ray(ray)
+				check(not hit.is_empty(),"Missing ground collider at "+str(sample))
+				if hit.is_empty(): continue
+				peak_gap = maxf(peak_gap,absf(hit.position.y-surface.height))
+				max_bank = maxf(max_bank,absf(surface.bank))
+				check(hit.normal.dot(surface.normal)>0.98,"Road/terrain contact normal mismatch at "+str(sample))
+				samples += 1
+		if id=="approach":
+			var data: Dictionary = world.surface_at(point.x,point.z,id)
+			if not remembered.is_empty(): check(data==remembered,"Road surface changed on return")
+			remembered = data
+	check(peak_gap < 0.02,"Rendered mesh and physical contact differ by "+str(peak_gap))
+	check(max_bank < deg_to_rad(5.01) and max_bank>0.0001,"Signed bank profile outside expected range")
+	print("Surface checks: ",samples," rays, peak gap ",peak_gap," m, sampled bank ",rad_to_deg(max_bank)," degrees")
+
 func _test() -> void:
 	var world := World.new()
 	root.add_child(world)
 	check(world.graph._districts.size()==1,"Start builds only the initial northern district")
 	test_radius()
 	test_graph(World.RouteGraph.new(world.world_seed,64,true))
+	await test_contacts(world)
 	var signs: Array[float] = []
 	world.update_world(400,0,9)
 	for chunk: Node3D in world.chunks.values():
@@ -200,16 +244,26 @@ func _test() -> void:
 	check(regenerated.instance_count == initial_count, "Regenerated prop count changed")
 	check(regenerated.get_instance_transform(initial_count-1).is_equal_approx(first), "Regenerated transform changed")
 	var seen := {}
-	for i in 10:
-		seen[world.biome_name(i*7500,0)] = true
-	check(seen.size() == 10, "Missing biome")
+	for x in range(-9,10):
+		for z in range(-9,10):
+			seen[world.region_at(Vector2(x,z)*14000).id] = true
+	check(seen.size()==10,"All region profiles are reachable")
+	var rain_hour := -1.0
+	for minute in range(0,1440,3):
+		if world.Weather.sample(Vector2(0,-7800),107,minute).precipitation>0.15:
+			rain_hour = minute/60.0
+			break
+	check(rain_hour>=0,"Known front reaches forest")
+	world.update_world(7800,0,rain_hour)
+	check(world.rain.visible,"Rain activates during front")
+	var intensity: float = world.environment_sample.precipitation
+	world.update_world(7800,1,rain_hour)
+	check(is_equal_approx(world.environment_sample.precipitation,intensity),"Route label independent of local weather")
 	world.update_world(5000,0,12)
-	check(world.rain.visible, "Rain did not activate")
 	var energy := world.sun.light_energy
 	world.update_world(5000,0,0)
-	check(world.sun.light_energy < energy, "Night light failed")
+	check(world.sun.light_energy<energy,"Night light failed")
 	world.update_world(5000,1,12)
-	check(not world.rain.visible, "Route did not update weather")
 	world.set_camp(5000,1,true,true)
 	check(world.camp != null and world.camp.find_children("*","StaticBody3D",false,false).size()==3, "Camp furniture missing")
 	var saved_id := world.camp.get_instance_id()
@@ -246,8 +300,17 @@ func _test() -> void:
 	for tick in 240: car._advance(1.0/60,1,0,0)
 	check(car.speed == 0,"Engine stalls in deep water")
 	car.free()
-	world.update_world(0,0,9,40000)
-	check(world.ground_height(40000,0)>world.ground_height(0,0)+50,"Mountain relief")
+	var highland := false
+	for x in range(-5,6):
+		for z in range(-5,6):
+			var p := Vector2(x,z)*world.RegionSampler.SPACING
+			if world.region_at(p).mountains<0.99: continue
+			world.update_world(-p.y,0,9,p.x)
+			if world.ground_height(p.x,p.y)>50:
+				highland = true
+				break
+		if highland: break
+	check(highland,"Mountain profile raises terrain away from highways")
 	print("World streaming: 200 chunks, ", expected, " active; elapsed ", (Time.get_ticks_usec()-start)/1000, " ms; peak chunk step ",peak_usec," us")
 	world.free()
 	quit(1 if failed else 0)

@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="VehicleConfig" format=3 uid="uid://b6png7l1vlpu3"]
+
+[ext_resource type="Script" uid="uid://b6sx8g2p10pr0" path="res://scripts/vehicle/vehicle_config.gd" id="1"]
+
+[sub_resource type="Curve" id="Torque"]
+_data = [Vector2(0, 0.94), 0.0, 0.0, 0, 0, Vector2(0.52, 1), 0.0, 0.0, 0, 0, Vector2(1, 0.67), 0.0, 0.0, 0, 0]
+point_count = 3
+
+[resource]
+script = ExtResource("1")
+torque_curve = SubResource("Torque")

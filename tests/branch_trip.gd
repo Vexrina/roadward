@@ -8,6 +8,15 @@ func key(code: Key) -> void:
 	event.pressed = true
 	game._input(event)
 
+func toggle_map() -> void:
+	if game.page == "field":
+		key(KEY_TAB)
+	else:
+		game.journey.perform_field_action("noticeboard","take_paper_map")
+		game.field_tab = "map"
+		key(KEY_TAB)
+		game.update_map()
+
 func sign_book(stop_id: String) -> bool:
 	var point: Vector3 = game.world.graph.stops[stop_id]
 	point.y = game.world.ground_height(point.x,point.z)
@@ -20,18 +29,17 @@ func sign_book(stop_id: String) -> bool:
 	return require(game.journey.stop_visits.get(stop_id,0)>0,"Sign station book with E")
 
 func board_near_door() -> void:
-	var side := signf(car._walk_pos.x)
-	await walk_to(car.to_global(Vector3(side*2.2,0,0.4)))
+	await walk_to(car.to_global(Vector3(-2.2,0,0.4)))
 	aim(car.to_global(Vector3(0,1.1,0)))
 	press_e()
-	require(not car.on_foot,"Enter nearest door")
+	require(not car.on_foot,"Enter driver door")
 
 func read_home_map() -> Array:
-	key(KEY_M)
+	toggle_map()
 	await process_frame
 	var roads: Array = game.route_map._route_home.keys()
 	print("Map arrows home ",roads)
-	key(KEY_M)
+	toggle_map()
 	return roads
 
 func scenario() -> void:

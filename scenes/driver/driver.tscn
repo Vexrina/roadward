@@ -1,0 +1,28 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/driver/driver.gd" id="1"]
+[ext_resource type="PackedScene" path="res://assets/driver/driver.glb" id="2"]
+
+[ext_resource type="Shader" path="res://scenes/driver/eyelids.gdshader" id="3"]
+
+[sub_resource type="ShaderMaterial" id="Eyelids"]
+resource_local_to_scene = true
+shader = ExtResource("3")
+
+[node name="Driver" type="Node3D"]
+script = ExtResource("1")
+
+[node name="Mannequin" parent="." instance=ExtResource("2")]
+
+[node name="RestView" type="CanvasLayer" parent="."]
+layer = 0
+
+[node name="Eyelids" type="ColorRect" parent="RestView"]
+visible = false
+material = SubResource("Eyelids")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
