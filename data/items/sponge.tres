@@ -1,0 +1,17 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/sponge.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"sponge"
+label_key = "ITEM_SPONGE"
+label = "Автомобильная губка"
+group = "tool"
+mass_kg = 0.06
+volume = Vector3i(1, 1, 1)
+value = 1
+durability = 12
+tags = PackedStringArray("service")
+scene = ExtResource("2")

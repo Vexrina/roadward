@@ -1,0 +1,19 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/road_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"owl"
+title = "Ночной патруль"
+scene_kind = "crossing"
+regions = PackedInt32Array(0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
+hours = Vector2(19,6)
+weather = PackedStringArray()
+setup = "Фонарь слепит совёнка на дорожном знаке."
+action = "Затенить фонарь"
+cost = ""
+reward = "rest"
+outcome = "Сова перелетела на ветку."
+minutes = 5
+once = true

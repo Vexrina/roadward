@@ -1,0 +1,16 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/tire_patch.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"tire_patch"
+label_key = "ITEM_TIRE_PATCH"
+label = "Заплатка для шины"
+group = "part"
+mass_kg = 0.045
+volume = Vector3i(1, 1, 1)
+value = 2
+tags = PackedStringArray("service")
+scene = ExtResource("2")

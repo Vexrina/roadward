@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="Дальняя дорога"
-config/version="0.5.0"
+config/version="0.6.0-alpha"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.7", "C#", "GL Compatibility")
 run/max_fps=60
@@ -32,6 +32,11 @@ project/assembly_name="roadward"
 
 enabled=PackedStringArray("res://addons/godot_mcp/plugin.cfg")
 
+[internationalization]
+
+locale/fallback="ru"
+locale/translations=PackedStringArray("res://data/i18n/ru.po")
+
 [physics]
 
 common/physics_interpolation=true
@@ -42,3 +47,7 @@ common/physics_interpolation=true
 
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
+
+[roadward]
+
+steam/app_id=0

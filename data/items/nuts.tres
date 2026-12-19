@@ -1,0 +1,17 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/nuts.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"nuts"
+label_key = "ITEM_NUTS"
+label = "Кедровые орехи"
+group = "ingredient"
+mass_kg = 0.17
+stack_max = 4
+perishable = {"shelf_life_h": 180, "cold_factor": 0.35}
+use = {"action": "eat", "satiety": 16, "mood": 4}
+tags = PackedStringArray("bushes", "crate", "awning")
+scene = ExtResource("2")

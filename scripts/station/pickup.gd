@@ -67,14 +67,13 @@ func sync(trip) -> void:
 		_prop.queue_free()
 		_prop = null
 	if not item.is_empty():
-		var model := Prop.new()
-		model.build(item)
-		_prop = model
+		_prop = Catalog.definition(item).scene.instantiate()
+		_prop.model_id = item
 		add_child(_prop)
 
 func label(_trip) -> String:
 	if not item.is_empty(): return Catalog.label(item)
-	return {"exchange":"Ящик обмена","trunk":"Пустой багажник","crate":"Пустой ящик"}.get(tag, "Пусто")
+	return tr({"exchange":"Ящик обмена","trunk":"Пустой багажник","crate":"Пустой ящик"}.get(tag, "Пусто"))
 
 func collect(trip, expected_rev: int = -1) -> String:
 	if trip == null: return ""

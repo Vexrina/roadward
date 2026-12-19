@@ -1,0 +1,18 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/can_metal.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"can_metal_20"
+label_key = "ITEM_CAN_METAL_20"
+label = "Канистра, сталь, 20 л"
+group = "container"
+mass_kg = 3.4
+volume = Vector3i(2, 2, 1)
+value = 5
+rarity = "rare"
+use = {"liters": 20}
+tags = PackedStringArray("can", "metal", "heavy")
+scene = ExtResource("2")

@@ -1,0 +1,20 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/road_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"wool"
+title = "Шерстяные рукавицы"
+prop = "fence"
+scene_kind = "barter"
+regions = PackedInt32Array(0, 2, 5, 6, 9)
+hours = Vector2(0,24)
+weather = PackedStringArray()
+setup = "Пастух ищет кусок проволоки для загородки."
+action = "Поменяться"
+cost = "scrap"
+reward = "tokens"
+outcome = "На нитке из шерсти висит жетон пастуха."
+minutes = 15
+once = true

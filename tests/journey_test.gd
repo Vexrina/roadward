@@ -10,6 +10,7 @@ func check(ok: bool, label: String) -> void:
 		push_error(label)
 
 func _initialize() -> void:
+	check_autosave()
 	var j := Journey.new()
 	j.new_game(false)
 	check(j.at_stop() and j.travel(-40.0) == 0.0, "Start and reverse bounds")
@@ -59,7 +60,10 @@ func _initialize() -> void:
 	check(j.parcel_destination == -1 and j.tokens == 5 and not j.actions().has("take_parcel"), "Endless mail delivery")
 	j.act("branch")
 	check(j.route == 1 and not j.actions().has("branch"), "Fork selection")
-	j.act("wash")
+	check(not j.actions().has("wash") and not j.field_actions("board").has("kit/wash"), "Wash requires equipment")
+	check(j.inventory.add("sponge",1,"hand"),"Hold sponge")
+	check(j.inventory.add("wash_bucket",1,"hand"),"Hold bucket")
+	check(j.perform_field_action("board","kit/wash"),"Wash at board")
 	j.act("paint")
 	j.act("service")
 	check(j.dirt == 0.0 and j.paint_index == 1 and j.oil == 100.0 and j.tires == 100.0, "Vehicle upkeep")
@@ -139,6 +143,27 @@ func wait_for_weather(j: Journey, label: String) -> void:
 
 func test_roadside() -> void:
 	var j := Journey.new()
+	j.route_seed = 108
+	check(j.station_kind()=="Заправка","Departure pump")
+	j.distance = j.STOP
+	check(j.station_kind()=="Смотровая" and not j.actions().has("shop"),"Regional viewpoint has no store")
+	j.distance = 2*j.STOP
+	check(j.station_kind()=="Кафе" and j.actions().has("shop") and not j.actions().has("buy_part"),"Cafe sells supplies")
+	j.distance = 3*j.STOP
+	check(j.station_kind()=="Гараж" and j.actions().has("buy_part") and not j.actions().has("cast_fishing"),"Garage services")
+	j.distance = 0
+	j.record_stop_visit("station:108:0/1")
+	j.stop_changes["slot:station:108:0/3:table_tin"] = {"rev":1,"item":""}
+	j.photos["0/4"] = true
+	j.discoveries["0/5"] = true
+	check(j.save_game(save_path),"Save regional trip")
+	var saved: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(save_path))
+	check(j.load_game(save_path) and j.legacy_stations.is_empty(),"New visits keep regional placement")
+	saved.erase("legacy_stations")
+	var file := FileAccess.open(save_path,FileAccess.WRITE)
+	file.store_string(JSON.stringify(saved))
+	file.close()
+	check(j.load_game(save_path) and j.legacy_stations=={"0/1":true,"0/3":true,"0/4":true,"0/5":true},"Migrate only previously used stations")
 	j.travel(j.STOP)
 	check(j.event_kind() == "barter" and not j.actions().has("barter"), "Trader requires a meal")
 	j.act("cook")
@@ -146,6 +171,7 @@ func test_roadside() -> void:
 	j.act("barter")
 	check(j.fuel == minf(100.0, fuel_before + 25.0) and j.meals == 0 and j.event_hint().is_empty(), "Barter resolved exactly once")
 	j.travel(j.STOP)
+	check(j.station_kind()=="Кафе","Unvisited stop in an old trip uses regional weights")
 	var water_before := j.water
 	wait_for_weather(j,"Дождь")
 	var before := j.elapsed
@@ -161,6 +187,7 @@ func test_roadside() -> void:
 	check(j.save_game(save_path), "Save during fishing")
 	var restored := Journey.new()
 	check(restored.load_game(save_path) and restored.actions().has("reel_surface"), "Resume fishing")
+	check(restored.legacy_stations==j.legacy_stations and restored.station_kind()=="Рыбацкий домик","Resave retains original station types")
 	var food_before := restored.food
 	restored.act("reel_surface")
 	check(restored.food == food_before + 2 and not restored.actions().has("cast_fishing"), "Fish once per spot")
@@ -186,6 +213,30 @@ func test_roadside() -> void:
 	check(j.speed_factor() < 1 and j.journal_text().contains("фляги"), "Soft dehydration")
 	j.act("drink")
 	check(j.hydration == 60 and j.speed_factor() == 1, "Recover with drinking water")
+	remove_test_save()
+
+func check_autosave() -> void:
+	remove_test_save()
+	var trip := Journey.new()
+	trip.new_game(true)
+	trip.wheel_pressure[1] = 1.8
+	var water := trip.water
+	check(trip.save_game(save_path,true),"Queue periodic save")
+	trip.wheel_pressure[1] = 2.4
+	trip.water += 1
+	check(trip.save_game(save_path),"Manual save waits for periodic write")
+	var recovered := Journey.new()
+	check(recovered.load_game(save_path),"Newest slot is readable")
+	check(is_equal_approx(recovered.wheel_pressure[1],2.4) and recovered.water==water+1,"Manual state wins")
+	var file := FileAccess.open(save_path,FileAccess.WRITE)
+	file.store_string("{}")
+	file.close()
+	check(recovered.load_game(save_path),"Periodic backup is readable")
+	check(is_equal_approx(recovered.wheel_pressure[1],1.8) and recovered.water==water,"Periodic write owns its snapshot")
+	check(recovered.save_game(save_path,true) and recovered.load_game(save_path),"Reload waits for recovery")
+	var copy := Journey.new()
+	check(copy.load_game(save_path+".bak") and copy.water==water,"Recovery preserved good backup")
+	check(trip.save_game(save_path+"/missing",true) and not trip.finish_save(),"Report failed background writes")
 	remove_test_save()
 
 func remove_test_save() -> void:

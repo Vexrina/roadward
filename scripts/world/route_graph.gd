@@ -1,6 +1,9 @@
 extends RefCounted
 
-const POIS := ["Заправка", "Лагерь", "Смотровая", "Рыбацкий домик", "Гараж"]
+const Stable := preload("res://scripts/world/stable_hash.gd")
+const Regions := preload("res://scripts/world/region_sampler.gd")
+
+const LEGACY_STATIONS := ["Заправка", "Лагерь", "Смотровая", "Рыбацкий домик", "Гараж"]
 const LAYOUT_SCALE := 10.0
 const FORK := 450.0
 const CAMP := 1150.0
@@ -21,6 +24,7 @@ var endpoints := {}
 var nodes := {}
 var adjacency := {}
 var stops := {}
+var legacy_stations := {}
 var edge_stops := {}
 var _stop_edges := {}
 var _cells := {}
@@ -69,7 +73,7 @@ func _build_district(first: int) -> void:
 	var layout: Dictionary
 	if first >= 770:
 		var rng := RandomNumberGenerator.new()
-		rng.seed = hash(Vector2i(seed_value,first))
+		rng.seed = Stable.of(Vector2i(seed_value,first))
 		layout = _layout(rng,first)
 	else:
 		var region := floori((first-2)/12.0)
@@ -86,7 +90,7 @@ func _build_district(first: int) -> void:
 
 func _outer_roads(first: int) -> void:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash(Vector3i(seed_value,first,36))
+	rng.seed = Stable.of(Vector3i(seed_value,first,36))
 	var ridge_side := signf(nodes["ridge/%d" % (first+1)].x-highway_node(first).x)
 	for side: int in [-1,1]:
 		var prefix := "upland/%d/%d/" % [first,side]
@@ -188,7 +192,7 @@ func _join_districts(first: int) -> void:
 		for column in range(1,4):
 			var site := "settlement%d" % column
 			_add(next+"link%d" % column,previous+site,next+site,nodes[previous+site],nodes[next+site])
-		var diagonal := 1+posmod(hash(Vector3i(seed_value,first,flank)),2)
+		var diagonal := 1+posmod(Stable.of(Vector3i(seed_value,first,flank)),2)
 		var from := previous+"settlement%d" % diagonal
 		var to := next+"settlement%d" % (diagonal+1)
 		_add(next+"diagonal",from,to,nodes[from],nodes[to])
@@ -215,11 +219,14 @@ func _trunk(i: int) -> void:
 		_add(id,"main/%d" % i,"main/%d" % (i+1),highway_node(i),highway_node(i+1))
 
 func highway_node(i: float) -> Vector3:
+	return _highway_node(i,seed_value)
+
+static func _highway_node(i: float, world_seed: int) -> Vector3:
 	var m := CELL*i/LAYOUT_SCALE
 	var sweep := sin((m-500)*TAU/1500.0)*smoothstep(250,500,m)
-	var phase := float(posmod(seed_value,997))*TAU/997
+	var phase := float(posmod(world_seed,997))*TAU/997
 	var uplands := (630*sin(m/730+phase)+380*sin(m/430+phase*2))*smoothstep(1250,2200,m)
-	return Vector3(sweep*(85 if seed_value%2 else -85)+uplands,0,-m)*LAYOUT_SCALE
+	return Vector3(sweep*(85 if world_seed%2 else -85)+uplands,0,-m)*LAYOUT_SCALE
 
 func ensure_edge(id: String) -> bool:
 	if curves.has(id): return true
@@ -289,7 +296,7 @@ func _add_encounter(edge: String) -> void:
 	if not curves.has(edge): return
 	var curve: Curve3D = curves[edge]
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash(Vector2i(edge.hash(),seed_value))
+	rng.seed = Stable.of(Vector2i(Stable.of(edge),seed_value))
 	var length := curve.get_baked_length()
 	var trial := curve.sample_baked(length*0.5)
 	var biome := posmod(floori(trial.length()/7500),10)
@@ -306,7 +313,7 @@ func _tile_node(cell: Vector2i) -> String:
 func _tile_position(cell: Vector2i) -> Vector3:
 	if cell==Vector2i.ZERO: return nodes.south
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash(Vector3i(seed_value,cell.x,cell.y))
+	rng.seed = Stable.of(Vector3i(seed_value,cell.x,cell.y))
 	var x := cell.x*DISTRICT+LAYOUT_SCALE*rng.randf_range(-220,220)
 	if cell.y<0: x += highway_node(-cell.y*12).x
 	return Vector3(x,0,cell.y*DISTRICT+LAYOUT_SCALE*rng.randf_range(-220,220))
@@ -322,7 +329,7 @@ func _build_tile(cell: Vector2i) -> void:
 	var prefix := "tile/%d/%d/" % [cell.x,cell.y]
 	var a := _tile_node(cell)
 	for step: Vector2i in [Vector2i.RIGHT,Vector2i.DOWN,Vector2i.ONE]:
-		if step==Vector2i.ONE and posmod(hash(Vector3i(seed_value,cell.x,cell.y)),3)!=0: continue
+		if step==Vector2i.ONE and posmod(Stable.of(Vector3i(seed_value,cell.x,cell.y)),3)!=0: continue
 		var next := cell+step
 		if not _valid_tile(next): continue
 		var direction := "east" if step==Vector2i.RIGHT else ("south" if step==Vector2i.DOWN else "pass")
@@ -368,15 +375,29 @@ func station_position(id: String) -> Vector3:
 	if location.size()!=2 or not location[0].is_valid_int() or not location[1].is_valid_int(): return Vector3.INF
 	return highway_node(location[1].to_int()*2)
 
+static func station_biome(world_seed: int, number: int) -> int:
+	var point := _highway_node(number*2,world_seed)
+	return Regions.terrain_sample(Vector2(point.x,point.z),world_seed).id
+
+static func station_kind(world_seed: int, route: int, number: int, legacy: Dictionary) -> String:
+	if number==0 and route==0: return "Заправка"
+	var key := "%d/%d" % [route,number]
+	if legacy.has(key): return LEGACY_STATIONS[posmod(number+route,LEGACY_STATIONS.size())]
+	var pool: Dictionary = Regions.Profiles.profile(station_biome(world_seed,number)).poi_pool
+	return Regions.Profiles.choose(pool,Stable.of("station:%d:%s" % [world_seed,key]))
+
+func station_name(route: int, number: int) -> String:
+	return station_kind(seed_value,route,number,legacy_stations)
+
 func stop_name(id: String) -> String:
 	if id.begins_with("station:") and station_position(id).is_finite():
 		var pair := id.get_slice(":",2).split("/")
-		return POIS[posmod(pair[0].to_int()+pair[1].to_int(),5)]
+		return station_name(pair[0].to_int(),pair[1].to_int())
 	if id.begins_with("event:"): return ENCOUNTERS.get(id.get_slice(":",1),"")
 	match id.get_slice(":",0):
 		"camp": return "Лагерь радистки"
 		"lookout": return "Метеопост"
-		"lodge": return "Дом дорожника"
+		"lodge": return preload("res://scripts/station/place_names.gd").local_kind(id)
 	return ""
 
 func edge_name(id: String) -> String:
@@ -401,7 +422,7 @@ func _add(id: String, a: String, b: String, start: Vector3, end: Vector3) -> voi
 	var handle := Vector3(delta.x*0.18,0,delta.z/3)
 	if id.begins_with("upland/") or id.begins_with("tile/"):
 		var bends := RandomNumberGenerator.new()
-		bends.seed = hash(Vector2i(seed_value,id.hash()))
+		bends.seed = Stable.of(Vector2i(seed_value,Stable.of(id)))
 		var crosswise := delta.normalized().cross(Vector3.UP)
 		var bend := minf(1300,delta.length()*0.16)
 		curve.add_point(start,Vector3.ZERO,delta/3+crosswise*bends.randf_range(-bend,bend))
@@ -414,7 +435,7 @@ func _add(id: String, a: String, b: String, start: Vector3, end: Vector3) -> voi
 		# A separate RNG keeps junctions and stops stable when the bends change.
 		var bends := RandomNumberGenerator.new()
 		var section := id.get_slice("/",1).to_int()
-		bends.seed = hash(Vector3i(seed_value, section, int(ridge)))
+		bends.seed = Stable.of(Vector3i(seed_value, section, int(ridge)))
 		var side := 1.0 if section % 2 == 0 else -1.0
 		var offset := bends.randf_range(14,22) if ridge else bends.randf_range(8,14)
 		var t := bends.randf_range(0.43,0.57)
@@ -476,14 +497,21 @@ func local_edges(point: Vector3, radius: float, expand := true) -> Array:
 	var bounds := Rect2(xy-Vector2.ONE*radius,Vector2.ONE*radius*2)
 	if expand and absf(point.x)<55000+radius:
 		_ensure_range(floori(-bounds.end.y/CELL)-1,ceili(-bounds.position.y/CELL)+1)
-	var found := {}
-	for x in range(floori(bounds.position.x/CELL),floori(bounds.end.x/CELL)+1):
-		for z in range(floori(bounds.position.y/CELL),floori(bounds.end.y/CELL)+1):
-			for id: String in _cells.get(Vector2i(x,z),[]):
-				found[id] = true
-	last_candidate_count = found.size()
+	var lo := Vector2i((bounds.position/CELL).floor())
+	var hi := Vector2i((bounds.end/CELL).floor())
+	var candidates: Array
+	if lo==hi:
+		candidates = _cells.get(lo,[])
+	else:
+		var found := {}
+		for x in range(lo.x,hi.x+1):
+			for z in range(lo.y,hi.y+1):
+				for id: String in _cells.get(Vector2i(x,z),[]):
+					found[id] = true
+		candidates = found.keys()
+	last_candidate_count = candidates.size()
 	var result := []
-	for id: String in found:
+	for id: String in candidates:
 		var box: Rect2 = _bounds[id]
 		if xy.distance_squared_to(xy.clamp(box.position,box.end)) <= radius*radius:
 			result.append(id)

@@ -24,12 +24,28 @@ func finish() -> void:
 	world._display(self, batches)
 	batches.clear()
 
-func landmark(kind: String, route: int, number: int) -> void:
+func queue_landmark(steps: Array[Callable], kind: String, route: int, number: int) -> void:
 	var legacy := "%d/%d" % [route,number]
-	_build("station:%d:%s" % [world.world_seed,legacy],kind,"highway",legacy,number == 0 and route == 0)
+	_queue_build(steps,"station:%d:%s" % [world.world_seed,legacy],kind,"highway",legacy,number == 0 and route == 0)
+	if number == 1: steps.append(_waiting_dog)
+	steps.append(finish)
 
-func shelter(id: String) -> void:
-	_build(id,world.graph.stop_name(id),"local","",false)
+func _waiting_dog() -> void:
+	if world.trip and world.trip.pet.is_empty():
+		var at: Vector3 = plan.center+Vector3(-3.9,0,3.8)
+		at.y = _height(at)
+		preload("res://scripts/world/wildlife.gd").waiting_dog(world,self,at)
+
+func queue_shelter(steps: Array[Callable], id: String) -> void:
+	_queue_build(steps,id,world.graph.stop_name(id),"local","",false)
+	steps.append(finish)
+
+func _queue_build(steps: Array[Callable], id: String, kind: String, road_class: String, legacy: String, start: bool) -> void:
+	steps.append(_foundation.bind(id,kind,road_class,start))
+	steps.append(_build_yard)
+	steps.append(_building.bind(start))
+	steps.append(_staff.bind(start))
+	steps.append(_stock.bind(legacy,start))
 
 func _map_point(at: Vector3) -> Vector3:
 	# Chunks are assembled before they enter the scene tree.
@@ -39,10 +55,11 @@ func _height(at: Vector3) -> float:
 	var p := _map_point(Vector3(at.x,0,at.z))
 	return world.ground_height(p.x,p.z) - p.y
 
-func _build(id: String, kind: String, road_class: String, legacy: String, start: bool) -> void:
+func _foundation(id: String, kind: String, road_class: String, start: bool) -> void:
 	site_id = id
 	add_to_group("roadward_stop_sites")
-	var anchor := _map_point(Vector3.ZERO)
+	# The yard may shift up to 35 m for clearance across a biome boundary.
+	var anchor: Vector3 = world.graph.station_position(id) if road_class=="highway" else _map_point(Vector3.ZERO)
 	var region = world.region_at(Vector2(anchor.x,anchor.z))
 	plan = Plan.generate(id,kind,road_class,region.id,region.civilization,start)
 	var center: Vector3 = plan.center
@@ -60,10 +77,13 @@ func _build(id: String, kind: String, road_class: String, legacy: String, start:
 	plan.door.y = center.y+0.04
 	plan.story_point.y += center.y
 	_floor_surface(center)
-	_build_yard()
+
+func _building(start: bool) -> void:
+	var center: Vector3 = plan.center
+	var kind: String = plan.type
 	var board := Vector3(8,0,6.8) if start else center+Vector3(-3.9,0,5.0)
 	board.y = _height(board)
-	if road_class == "highway": signboard(board,kind+"\nДорожная почта","noticeboard")
+	if plan.road_class == "highway": signboard(board,tr(kind)+"\n"+tr("Дорожная почта"),"noticeboard")
 	var house := kind not in ["Смотровая","Лагерь"]
 	if house:
 		room(center,kind)
@@ -95,6 +115,29 @@ func _build(id: String, kind: String, road_class: String, legacy: String, start:
 				box(kiosks+Vector3(9+offset,0.78,z-0.44),Vector3(0.055,0.79,0.066),METAL.darkened(0.6))
 			box(kiosks+Vector3(9,0.39,z-0.44),Vector3(0.4,0.068,0.068),METAL.darkened(0.6))
 			world._put(batches,0,kiosks+Vector3(9.14,1.21,z-0.44),Vector3(0.09,0.24,0.09),METAL,0,-0.26)
+	elif kind == "Кафе":
+		var terrace := center+Vector3(-1.6,0,-5.4)
+		terrace.y = _height(terrace)
+		box(terrace+Vector3.UP*0.76,Vector3(1.7,0.12,1),CREAM,true,"supplies")
+		box(terrace+Vector3.UP*0.37,Vector3(0.19,0.74,0.19),METAL,true)
+		for side in [-1,1]:
+			box(terrace+Vector3(0,0.48,side*0.94),Vector3(1.65,0.14,0.51),WOOD,true,"chair")
+			for x in [-0.6,0.6]:
+				box(terrace+Vector3(x,0.22,side*0.94),Vector3(0.14,0.45,0.42),WOOD)
+		for i in 7:
+			box(terrace+Vector3((i-3)*0.46,2.52,0),Vector3(0.46,0.13,3.2),ROOF if i%2 else CREAM)
+		box(terrace+Vector3(1.48,1.25,0),Vector3(0.11,2.5,0.11),METAL)
+	elif kind == "Ферма":
+		for i in 5:
+			var fence := center+Vector3(4.5,0,-4+i*1.65)
+			fence.y = _height(fence)
+			box(fence+Vector3.UP*0.62,Vector3(0.16,1.24,0.16),WOOD,true)
+			if i<4:
+				for y in [0.39,0.91]: box(fence+Vector3(0,y,0.825),Vector3(0.09,0.14,1.65),CREAM)
+		for i in 3:
+			var bale := center+Vector3(i*1.4,0,-5.2)
+			bale.y = _height(bale)
+			world._put(batches,2,bale+Vector3.UP*0.65,Vector3(1.45,1.3,1.45),Color("#c8a05b"))
 	elif kind == "Лагерь":
 		world._put(batches,1,center+Vector3(1,1.27,-5.7),Vector3(3.9,2.54,3.9),Color("#bc855c"))
 		box(center+Vector3(1,0.12,-4.25),Vector3(0.82,0.23,1.5),Color("#558081"),true,"tent")
@@ -109,15 +152,13 @@ func _build(id: String, kind: String, road_class: String, legacy: String, start:
 			world._put(batches,0,center+Vector3(-5.27+i*0.42,1.04,-3.1),Vector3(0.045,2.05,0.045),CREAM,0,0.1)
 	_frontage(center,house)
 	_story_sign()
-	_staff(start)
-	_stock(center,house,legacy,start)
 
 func _build_yard() -> void:
 	var p: Vector3 = plan.parking
 	var d: Vector3 = plan.driveway
 	var door: Vector3 = plan.door
 	var heading := -signf(p.z)
-	var inland: float = [0.0,0.27,0.47][plan.layout]
+	var inland: float = [0.0,0.27,0.47,0.12][plan.layout]
 	var forward := Vector3(inland,0,heading).normalized()
 	var lateral := Vector3(absf(forward.z),0,-signf(forward.z)*forward.x)
 	var entry := Vector3(d.x,0,d.z)
@@ -210,6 +251,7 @@ func _strip(surf: SurfaceTool, start: Vector3, end: Vector3, width: float, color
 		var row := PackedVector3Array()
 		for j in columns+1:
 			var at := start+offset*float(i)/rows+right*(2.0*j/columns-1.0)
+			if plan.road_class == "highway": at.x = maxf(4.5,at.x)
 			at.y = _height(at)+lift
 			row.append(at)
 		if i > 0:
@@ -284,10 +326,9 @@ func _contact_triangle(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3,
 
 func _contact_mesh(surface: SurfaceTool) -> void:
 	surface.generate_normals()
-	var visual := MeshInstance3D.new()
-	visual.mesh = surface.commit()
-	add_child(visual)
-	world._add_contact(visual)
+	var arrays := surface.commit_to_arrays()
+	var visual: MeshInstance3D = world._mesh(self,arrays,world.shapes[0].material)
+	world._add_contact(visual,world._faces(arrays))
 
 func _pavilion_roof(center: Vector3) -> void:
 	var color: Color = plan.roof
@@ -302,6 +343,11 @@ func _pavilion_roof(center: Vector3) -> void:
 			for z in [-2.8,2.8]: box(center+Vector3(-2.95,3.08,z),Vector3(0.18,0.8,0.18),WOOD)
 			for i in 6:
 				box(center+Vector3(2.95,0.45+i*0.33,0),Vector3(0.11,0.16,5.6),WOOD)
+
+		3:
+			box(center+Vector3.UP*2.85,Vector3(7.5,0.19,7.2),color)
+			for i in 4:
+				box(center+Vector3(0,3.02+i*0.15,0),Vector3(6.7-i*1.25,0.15,6.4-i*1.15),color.lightened(i*0.04))
 
 func _frontage(center: Vector3, house: bool) -> void:
 	var fascia := center+Vector3(-3.43,2.77 if house else 2.45,1.56)
@@ -330,6 +376,31 @@ func _frontage(center: Vector3, house: bool) -> void:
 			for i in 4:
 				box(store+Vector3(-0.62+i*0.39,1.06,0.08),Vector3(0.31,0.79,0.05),CREAM.lerp(plan.roof,i*0.18))
 
+		3:
+			for i in 3:
+				box(store+Vector3(i*0.65-0.65,0.42,0),Vector3(0.56,0.84,0.56),CREAM)
+				box(store+Vector3(i*0.65-0.65,0.88,0),Vector3(0.6,0.09,0.6),plan.roof)
+	var profile = Plan.Regions.profile(plan.biome)
+	var day: int = world.trip.game_day() if world.trip else 0
+	var autumn := smoothstep(5,15,posmod(day,48))*(1.0-smoothstep(22,31,posmod(day,48)))
+	var roll := Plan.Stable.of(site_id)
+	for i in 4:
+		var flora := Plan.Regions.choose(profile.flora_weights,roll+i*5)
+		var tint: Color = profile.foliage
+		if flora!="conifer": tint = tint.lerp(Color("#ca8336"),autumn)
+		var bush := center+Vector3(3.75,0,-2.7+i*1.5)
+		bush.y = _height(bush)
+		if i==plan.layout:
+			var hiding_place := bush+Vector3.RIGHT*0.68
+			set_meta("pet_cache",hiding_place)
+			box(hiding_place+Vector3.UP*0.045,Vector3(0.43,0.07,0.18),WOOD.darkened(0.3))
+		if flora=="conifer":
+			world._put(batches,1,bush+Vector3.UP*0.8,Vector3(0.94,1.65,0.94),tint)
+		elif flora=="reeds":
+			for j in 3: box(bush+Vector3(j*0.08,0.48,0),Vector3(0.039,1.01,0.049),tint)
+		else:
+			world._put(batches,2,bush+Vector3.UP*0.33,Vector3(0.73,0.67,0.92),tint.lightened(i*0.04))
+
 func _story_sign() -> void:
 	var at: Vector3 = plan.story_point
 	# A framed letter at eye height, clear of the doorway and its lintel.
@@ -340,7 +411,7 @@ func _story_sign() -> void:
 	var panel: StaticBody3D = world._block(self,at+Vector3.LEFT*0.09,Vector3(0.06,0.87,1.08),"local_story")
 	panel.set_meta("stop_id",site_id)
 	panel.set_meta("story",plan.story)
-	panel.set_meta("title","Письмо из урочища «%s»" % plan.name)
+	panel.set_meta("title",tr("Письмо из урочища «%s»") % plan.name)
 	wall_label(at+Vector3(-0.078,0.17,0),-PI/2,plan.name.to_upper(),0.0026)
 	for i in 4:
 		box(at+Vector3(-0.081,0.02-i*0.085,0.06 if i == 3 else 0.0),Vector3(0.007,0.015,0.35 if i == 3 else 0.64),METAL)
@@ -351,17 +422,29 @@ func _staff(start: bool) -> void:
 	var post := Vector3(8.7,0,3.8) if start else center+Vector3(-5.0,0,2.1)
 	post.y = _height(post)
 	var route := PackedVector3Array([Vector3(2.6,0,0.8),Vector3(2.1,0,2.55),Vector3(-0.15,0,1.9)] if start else [Vector3(0,0,1.65),Vector3(0,0,2.6),Vector3(1.9,0,2.6)])
-	var body := resident(post,"traveler",route,plan.roof)
-	body.set_meta("resident_role",plan.role)
-	var actor = body.get_parent()
-	actor.shift_offset = plan.shift
-	actor.site_world = world
-	for i in actor.stations.size():
-		var at: Vector3 = actor.stations[i]
-		at.y = _height(at)
-		actor.stations[i] = at
+	for i in plan.residents.size():
+		var at := post
+		if i==1:
+			at = center+Vector3(1.0,0,-6.5)
+			route = PackedVector3Array([Vector3(0,0,-1.7),Vector3(1.2,0,-1.7),Vector3(1.2,0,-2.5)])
+		var body := resident(at,"traveler",route,plan.roof if i==0 else METAL)
+		var role := tr(plan.role if i==0 else plan.second_role)
+		var display_name := tr(plan.residents[i])
+		body.set_meta("resident_role",role)
+		body.set_meta("resident_name","%s · %s" % [display_name,role])
+		body.set_meta("resident_story","%s, %s. %s" % [display_name,role,plan.story])
+		var actor = body.get_parent()
+		actor.shift_offset = plan.shift if i==0 else plan.second_shift
+		actor.site_world = world
+		for j in actor.stations.size():
+			var station: Vector3 = actor.stations[j]
+			station.y = _height(station)
+			actor.stations[j] = station
+		actor.patrol_navigation()
 
-func _stock(center: Vector3, house: bool, legacy: String, start: bool) -> void:
+func _stock(legacy: String, start: bool) -> void:
+	var center: Vector3 = plan.center
+	var house: bool = plan.type not in ["Смотровая","Лагерь"]
 	var context := {"kind":plan.type,"biome":plan.biome,"civilization":plan.civilization,"inhabited":plan.inhabited}
 	var shelf := center+Vector3(-0.82,1.30,3.37) if house else center+Vector3(-0.92,1.3,-1.7)
 	box(shelf-Vector3.UP*0.09,Vector3(1.3,0.095,0.56),METAL,true)
@@ -416,7 +499,7 @@ func signboard(at: Vector3, title: String, action := "") -> void:
 	box(at + Vector3.UP*0.95, Vector3(0.13,1.9,0.15), WOOD, true)
 	box(at + Vector3.UP*1.65, Vector3(1.7,0.65,0.16), METAL, true, action)
 	var label := Label3D.new()
-	label.text = title
+	label.text = tr(title)
 	label.position = at + Vector3(0,1.65,0.09)
 	label.font_size = 30
 	label.pixel_size = 0.0038
@@ -425,7 +508,7 @@ func signboard(at: Vector3, title: String, action := "") -> void:
 
 func wall_label(at: Vector3, yaw: float, title: String, pixels: float) -> void:
 	var label := Label3D.new()
-	label.text = title
+	label.text = tr(title)
 	label.position = at
 	label.rotation.y = yaw
 	label.font_size = 32
@@ -478,11 +561,17 @@ func room(center: Vector3, kind: String) -> void:
 		for z in [-1.4,0,1.4]:
 			box(center+Vector3(-0.61,3.64,z),Vector3(0.05,0.43,1.04),CREAM)
 		box(center+Vector3(0.6,4.04,0),Vector3(2.75,0.17,4.6),roof)
+	elif style == 3:
+		box(center+Vector3.UP*3.13,Vector3(8.7,0.22,8.35),roof)
+		for i in 4:
+			box(center+Vector3(0,3.3+i*0.19,0),Vector3(7.3-i*1.35,0.2,7.8-i*1.32),roof.lightened(i*0.04))
+		for z in [-3.6,3.6]:
+			box(center+Vector3(-4.15,1.52,z),Vector3(0.17,3.04,0.17),CREAM,true)
 	box(center + Vector3(3.22,1.52,0), Vector3(0.16,3.04,7.6),siding,true)
 	box(center + Vector3(-3.22,1.52,-3.15), Vector3(0.16,3.04,1.28),siding,true)
 	box(center + Vector3(-3.22,2.78,-1.62), Vector3(0.18,0.52,1.8),CREAM,true)
 	box(center + Vector3(-3.34,2.79,-1.62),Vector3(0.08,0.36,1.69),METAL)
-	wall_label(center+Vector3(-3.389,2.79,-1.62),-PI/2,"КАССА" if kind=="Заправка" else kind.to_upper(),0.0039)
+	wall_label(center+Vector3(-3.389,2.79,-1.62),-PI/2,"КАССА" if kind=="Заправка" else tr(kind).to_upper(),0.0039)
 	box(center + Vector3(-3.22,1.52,-0.23), Vector3(0.16,3.04,1.0),siding,true)
 	# Glazed service window, projecting sill and open interior door.
 	box(center + Vector3(-3.22,0.55,2.0), Vector3(0.18,1.1,3.48),siding,true)
@@ -545,7 +634,9 @@ func room(center: Vector3, kind: String) -> void:
 	lamp.light_energy = 0.75
 	lamp.omni_range = 5.3
 	lamp.distance_fade_enabled = true
-	lamp.distance_fade_begin = 28
+	lamp.set_meta(&"managed",true)
+	lamp.light_cull_mask = preload("res://scripts/world/lighting/practical_lights.gd").SCENERY
+	lamp.distance_fade_begin = 22
 	lamp.distance_fade_length = 8
 	add_child(lamp)
 

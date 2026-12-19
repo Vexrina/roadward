@@ -57,7 +57,7 @@ func scenario() -> void:
 	for tick in 240:
 		car._advance(1.0/60,.72,0,0)
 		car._update_camera(1.0/60,false)
-		now += 1.0/600
+		now += 1.0/(60.0*Model.real_seconds_per_game_minute)
 		clock_at(now)
 		if tick%5==0: await RenderingServer.frame_post_draw
 	var moving := await take("01_approach",now)
@@ -79,7 +79,7 @@ func scenario() -> void:
 	var at_car := now+float(waiting.front_eta_minutes)
 	var drops := await take("03_parked_rain",at_car+float(waiting.transition_minutes)*4.0+5.0)
 	require(waiting.front_id==drops.front_id and drops.precipitation>0 and Vector2(car.position.x,car.position.z)==parked,"Same moving front reaches a stationary car")
-	var lingering := await take("04_parked_clearing",at_car+float(waiting.transition_minutes)*8.0+36.0)
+	var lingering := await take("04_parked_clearing",at_car+float(waiting.passage_minutes))
 	require(lingering.wetness>0 and lingering.precipitation==0,"Parked after last drops")
 	# The lookout spur doubles back toward the south. Observe both headings at the same time.
 	var return_arc: float = game.world.graph.curves["shelter/8"].get_baked_length()-40
@@ -91,7 +91,7 @@ func scenario() -> void:
 	pose("trunk/7",470)
 	for tick in range(0,14*1440,3):
 		var time := 1320.0+tick
-		if fposmod(time,1440)<1320: continue
+		if fposmod(time,1440)>240 and fposmod(time,1440)<1320: continue
 		var candidate := Model.sample(Vector2(car.position.x,car.position.z),SEED,time)
 		if candidate.precipitation>.45:
 			var night := await take("07_night_rain",time)

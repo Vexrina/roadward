@@ -1,0 +1,20 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/road_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"aurora"
+title = "Северное сияние"
+prop = "camera"
+scene_kind = "barter"
+regions = PackedInt32Array(1, 2, 4, 5, 9)
+hours = Vector2(20,5)
+weather = PackedStringArray("Ясно","Облачно")
+setup = "За деревьями развернулись зелёные ленты света. У штатива ждёт фотограф."
+action = "Помочь с выдержкой"
+cost = ""
+reward = "rest"
+outcome = "Кадр удался. Краски севера запомнятся надолго."
+minutes = 5
+once = true

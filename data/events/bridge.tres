@@ -1,0 +1,20 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/road_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"bridge"
+title = "Доска у моста"
+prop = "fence"
+scene_kind = "breakdown"
+regions = PackedInt32Array(0, 2, 4, 5, 6, 9)
+hours = Vector2(0,24)
+weather = PackedStringArray()
+setup = "С перил у перехода сорвана доска. Бригада ищет крепёж."
+action = "Дать крепёж"
+cost = "scrap"
+reward = "parts"
+outcome = "Взамен дорожники оставили запасной ремень."
+minutes = 15
+once = true

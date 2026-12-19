@@ -1,0 +1,20 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/road_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"flood"
+title = "Разлив ручья"
+prop = "flag"
+scene_kind = "breakdown"
+regions = PackedInt32Array(1, 2, 4, 5, 9)
+hours = Vector2(0,24)
+weather = PackedStringArray("Дождь","Ливень","Гроза")
+setup = "Поток размыл въезд к мосту. Дорожники ищут вехи для объезда."
+action = "Сделать веху"
+cost = "scrap"
+reward = "coins"
+outcome = "Объезд обозначен красными флажками."
+minutes = 15
+once = true

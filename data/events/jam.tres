@@ -1,0 +1,20 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/road_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"jam"
+title = "Ягодное варенье"
+prop = "basket"
+scene_kind = "barter"
+regions = PackedInt32Array(0, 1, 2, 4, 6, 9)
+hours = Vector2(0,24)
+weather = PackedStringArray()
+setup = "У самой дороги кипит тазик с ягодами. Сборщикам нужен обед."
+action = "Отдать порцию"
+cost = "meals"
+reward = "food"
+outcome = "Сборщики поделились вареньем."
+minutes = 15
+once = true

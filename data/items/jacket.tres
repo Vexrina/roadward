@@ -1,0 +1,22 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/jacket.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"jacket"
+label_key = "ITEM_JACKET"
+label = "Куртка дорожника"
+group = "clothes"
+mass_kg = 0.64
+value = 4
+rarity = "uncommon"
+durability = 90
+equip_slot = "torso"
+warmth = 0.31
+rain = 0.49
+wind = 0.5
+visibility = 0.5
+tags = PackedStringArray("market")
+scene = ExtResource("2")

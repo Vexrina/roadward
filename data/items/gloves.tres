@@ -1,0 +1,22 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/gloves.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"gloves"
+label_key = "ITEM_GLOVES"
+label = "Рабочие рукавицы"
+group = "clothes"
+mass_kg = 0.12
+value = 4
+rarity = "uncommon"
+durability = 80
+equip_slot = "hands"
+warmth = 0.13
+rain = 0.25
+wind = 0.12
+visibility = 0.1
+tags = PackedStringArray("crate", "awning", "trunk")
+scene = ExtResource("2")

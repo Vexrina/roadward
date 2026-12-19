@@ -1,0 +1,20 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/road_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"sheep"
+title = "Овцы на дороге"
+prop = "fence"
+scene_kind = "crossing"
+regions = PackedInt32Array(0, 2, 5, 6, 9)
+hours = Vector2(0,24)
+weather = PackedStringArray()
+setup = "Пастух зовёт разбрёдшихся овец с обочины."
+action = "Собрать стадо"
+cost = ""
+reward = "tokens"
+outcome = "За помощь пастух вручил жетон с барашком."
+minutes = 5
+once = true

@@ -1,0 +1,15 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/species.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+behavior = "careful"
+scale_factor = 0.52
+fur = Color(0.760784, 0.415686, 0.235294, 1)
+speed_mps = 5.5
+notice_m = 8
+day_weight = 1
+night_weight = 3
+season_weights = PackedInt32Array(1, 1, 1, 1)
+group_size = 1

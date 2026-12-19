@@ -1,0 +1,16 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/parts.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"parts"
+label_key = "ITEM_PARTS"
+label = "Запасная деталь"
+group = "part"
+mass_kg = 0.78
+stack_max = 6
+value = 2
+tags = PackedStringArray("crate", "trunk", "shelf")
+scene = ExtResource("2")

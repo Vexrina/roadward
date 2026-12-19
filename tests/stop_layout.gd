@@ -13,6 +13,18 @@ func check(ok: bool, message: String) -> void:
 		failed = true
 		push_error(message)
 
+func _check_station(number: int, expected: String, interaction: String) -> void:
+	var id := "station:%d:0/%d" % [world.world_seed,number]
+	var point: Vector3 = world.graph.station_position(id)
+	world.update_world(-point.z,0,9.0,point.x)
+	var sites := get_nodes_in_group("roadward_stop_sites").filter(func(site): return site.site_id==id)
+	check(sites.size()==1,"Loaded highway station "+id)
+	if sites.size()!=1: return
+	var site = sites[0]
+	check(site.plan.type==expected and world.graph.stop_name(id)==expected,"Highway sign matches map "+id)
+	check(site.plan.biome==world.region_at(Vector2(point.x,point.z)).id,"Station region "+id)
+	check(site.get_children().any(func(node): return node.get_meta("interaction","")==interaction),"Station interaction "+interaction)
+
 func _run() -> void:
 	for kind: String in Plan.RESIDENTS:
 		var buildings := {}
@@ -21,7 +33,7 @@ func _run() -> void:
 			var p := Plan.generate("station:%d:0/5" % seed_index,kind,"highway",seed_index%10,0.2,false)
 			buildings[p.building] = true
 			layouts[p.layout] = true
-		check(buildings.size() == 3 and layouts.size() == 3,kind+" variants")
+		check(buildings.size() == 4 and layouts.size() == 4,kind+" variants")
 	world = World.new()
 	world.world_seed = 107
 	root.add_child(world)
@@ -90,6 +102,14 @@ func _run() -> void:
 		var a: Dictionary = previous.values()[0]
 		var b: Dictionary = previous.values()[1]
 		check(a.type == b.type and a.layout != b.layout,"Two houses with different arrival yards")
+	_check_station(3,"Рыбацкий домик","fishing")
+	_check_station(5,"Заправка","pump")
+	world.configure(108,false)
+	_check_station(3,"Гараж","workbench")
+	world.configure(108,false,{"0/3":true})
+	_check_station(3,"Рыбацкий домик","fishing")
+	world.configure(108,false)
+	_check_station(3,"Гараж","workbench")
 	print("Stop builder ", "FAIL" if failed else "PASS")
 	world.free()
 	quit(1 if failed else 0)

@@ -28,11 +28,12 @@ func _initialize() -> void:
 	check(road.precipitation>rain.precipitation and road.wetness>0,"Delayed wetness")
 	var back := Model.sample(FOREST,SEED,t0+duration*.75)
 	check(back == road,"Stopped clock freezes every channel")
-	var skipped := Model.sample(FOREST,SEED,t0+240)
-	check(skipped.wetness==0 and skipped.precipitation==0,"Four-hour sleep dries road")
+	var skipped := Model.sample(FOREST,SEED,arrival + before.passage_minutes + 240)
+	check(skipped.wetness==0 and skipped.precipitation==0,"Four-hour sleep after front dries road")
 	check(Model.sample(FOREST+Vector2(35000,1200),SEED,t0) != road and Model.sample(FOREST,SEED,t0+duration*.75) == road,"Re-entry reproduces point including road history")
-	var passed := Model.sample(FOREST,SEED,arrival+5.0)
-	check(absf((passed.front_position-before.front_position).dot(direction)-(arrival+5.0-375)*before.front_speed)<.03,"Physical front displacement")
+	var passed_at := snappedf(arrival+5.0,.25)
+	var passed := Model.sample(FOREST,SEED,passed_at)
+	check(absf((passed.front_position-before.front_position).dot(direction)-(passed_at-375)*before.front_speed)<.03,"Physical front displacement")
 	var toward := Model.sample(FOREST,SEED,375,-direction)
 	var away := Model.sample(FOREST,SEED,375,direction)
 	check(toward.ahead_eta_minutes<before.front_eta_minutes and away.ahead_eta_minutes>before.front_eta_minutes,"Detour delays the encounter")
@@ -43,8 +44,8 @@ func _initialize() -> void:
 	var dry := 0.0
 	var cleared := 0.0
 	var drops := 0.0
-	for tick in range(-1200,2400):
-		var time := arrival+tick*.1
+	for tick in range(-480,4000):
+		var time := snappedf(arrival,.25)+tick*.25
 		var point := Model.sample(FOREST,SEED,time)
 		if drops==0 and point.precipitation>0: drops=time
 		if point.wetness>peak+.00001:
@@ -54,7 +55,7 @@ func _initialize() -> void:
 			cleared=time
 			check(point.wetness>0,"Clearing sky above drying road")
 		if cleared!=0 and dry==0 and point.wetness==0: dry=time
-	check(absf(375+before.precipitation_eta_minutes-drops)<.11,"Forecast agrees with measured first drops")
+	check(absf(375+before.precipitation_eta_minutes-drops)<.26,"Forecast agrees with measured first drops")
 	check(peak>.66 and dry>cleared,"Forest rain reaches expected peak then dries")
 	for roll in [0,.15,.3,.5,.75,.9,.99]:
 		check(Model._peak("Степь",roll,20) not in [Model.SNOW,Model.BLIZZARD,Model.FOG],"Steppe table")
@@ -62,17 +63,23 @@ func _initialize() -> void:
 		check(Model._peak("Хвойный лес",roll,-10) not in [Model.RAIN,Model.DRIZZLE],"Winter forest table")
 	var found_fog := false
 	var found_snow := false
+	var found_ice := false
 	for slot in range(160):
-		var point := Model.sample(FOREST,SEED,arrival+slot*440+45)
+		var crossing := arrival + slot * Model.INTERVAL / Model.real_seconds_per_game_minute
+		var onset := Model.sample(FOREST,SEED,crossing)
+		var point := Model.sample(FOREST,SEED,crossing + onset.passage_minutes*.5)
 		if point.weather==Model.FOG:
 			found_fog = true
 			check(point.precipitation==0 and point.wetness==0 and point.ice==0 and point.fog_density>.02,"Dry fog reduces visibility alone")
-		if point.weather==Model.SNOW:
+		if point.weather==Model.SNOW and Model._summer(crossing)<.25:
 			found_snow = true
 			check(point.temperature_c<0 and point.snow>0,"Freezing forest snowfall")
+		for offset in range(0,800,15):
+			var frozen := Model.sample(FOREST,SEED,crossing+offset)
+			if frozen.temperature_c<0 and frozen.ice>.1 and frozen.wetness>0: found_ice = true
+		if found_ice and found_fog and found_snow: break
 	check(found_fog and found_snow,"Observed fog and winter snow in forecast calendar")
-	var frozen := Model.sample(Vector2.ZERO,SEED,45955)
-	check(frozen.temperature_c<0 and frozen.ice>.1 and frozen.wetness>0,"Residual water freezes as the surface cools")
+	check(found_ice,"Residual water freezes as the surface cools")
 	var almost := Model.sample(FOREST,SEED,1439.999)
 	var midnight := Model.sample(FOREST,SEED,1440.001)
 	check(absf(almost.pressure_hpa-midnight.pressure_hpa)<.001 and absf(almost.cloud_cover-midnight.cloud_cover)<.001,"Continuous midnight")

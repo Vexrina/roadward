@@ -1,0 +1,15 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/spray.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"spray"
+label_key = "ITEM_SPRAY"
+label = "Баллончик краски"
+group = "tool"
+mass_kg = 0.35
+durability = 6
+tags = PackedStringArray("market")
+scene = ExtResource("2")

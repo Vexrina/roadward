@@ -1,0 +1,20 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/road_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"milk"
+title = "Пустые бидоны"
+prop = "cans"
+scene_kind = "barter"
+regions = PackedInt32Array(0, 2, 6)
+hours = Vector2(0,24)
+weather = PackedStringArray()
+setup = "Молочник ждёт смену и просит помочь перенести бидоны."
+action = "Разгрузить кузов"
+cost = ""
+reward = "coins"
+outcome = "Сменщик рассчитался за подмогу."
+minutes = 5
+once = true

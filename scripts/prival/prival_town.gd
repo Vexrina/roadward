@@ -30,6 +30,11 @@ const POSTS := {
 	"vera_home":Vector2(34,24.5), "workshop":Vector2(26.5,4.2),
 	"gas":Vector2(17,7.4), "shop":Vector2(36.8,2), "makar_home":Vector2(27,-8.6),
 	"nina_home":Vector2(49,16),
+	"counter":Vector2(37.6,4.6), "platform":Vector2(54.6,-1.2), "bench":Vector2(57,0),
+	"bakery":Vector2(39,-7.7), "bakery_door":Vector2(42,-7.5), "depot":Vector2(48.5,-16),
+	"bath":Vector2(54,24.5), "laundry":Vector2(19,29.3), "garden":Vector2(38,22),
+	"yard":Vector2(28,14), "bell":Vector2(34,12), "stall":Vector2(34,9),
+	"delivery":Vector2(22,17.5), "track":Vector2(46,-8.5), "lamp":Vector2(22,7),
 }
 const NAMES := Schedule.NAMES
 const PARKING := Vector2(15,16)
@@ -40,11 +45,13 @@ class TownTarget extends "res://scripts/station/interaction_target.gd":
 	var town_id := ""
 	var title := ""
 	var verb := "Осмотреть"
-	func interaction_prompt() -> String:
-		return title + " · E — " + verb.to_lower()
-	func get_actions() -> Array:
+	func interaction_title(_ctx: Dictionary) -> String:
+		return tr(title)
+	func interaction_prompt(_ctx: Dictionary = {}) -> String:
+		return tr(title) + " · " + tr(verb)
+	func get_actions(_ctx: Dictionary = {}) -> Array:
 		var prefix := "sleep/" if town_id in ["tent","bed"] else "prival/"
-		return [{"id":prefix+town_id,"label":verb,"icon":"◇"}]
+		return [{"id":prefix+town_id,"label":tr(verb),"icon":"◇"}]
 
 var world
 var journey
@@ -53,10 +60,16 @@ var targets := {}
 var landmarks := {}
 var buildings := {}
 var current_period := -1
+var current_day := -1
+var moving := false
+var background: Array[Node3D] = []
 var sign_panel: StaticBody3D
 var sign_lamps: MeshInstance3D
 var sign_light: OmniLight3D
 var builder
+var footpaths := preload("res://scripts/prival/footpaths.gd").new()
+var post_heights := {}
+var path_heights := {}
 
 func setup(generator, trip, _car) -> void:
 	world = generator
@@ -152,7 +165,7 @@ func _shell(site, id: String, title: String, style: int, roof: Color) -> void:
 		site.box(Vector3(0.65,3.39,0),Vector3(2.5,0.65,4.1),CREAM)
 		site.box(Vector3(0.65,3.78,0),Vector3(2.85,0.17,4.45),roof)
 	site.box(Vector3(-3.35,2.53,1.35),Vector3(0.13,0.45,3.85),METAL.darkened(0.3))
-	site.wall_label(Vector3(-3.422,2.54,1.35),-PI/2,title.to_upper(),0.0058)
+	site.wall_label(Vector3(-3.422,2.54,1.35),-PI/2,tr(title).to_upper(),0.0058)
 	if id == "workshop":
 		site.box(Vector3(-2,0.87,1.5),Vector3(1.8,0.17,1.2),WOOD,true)
 		site.pickup(Vector3(-2,1.12,1.5),"scrap","prival:workshop")
@@ -174,7 +187,6 @@ func _bind(body: StaticBody3D, id: String, title: String, verb: String):
 	var component := TownTarget.new()
 	component.name = "InteractionTarget"
 	component.kind = "prival"
-	component.action = "prival"
 	component.town_id = id
 	component.title = title
 	component.verb = verb
@@ -261,7 +273,7 @@ func _fixtures() -> void:
 	world._put(parts,0,Vector3(0,0.03,0.369),Vector3(0.61,0.43,0.022),CREAM)
 	world._display(crate,parts)
 	var address := Label3D.new()
-	address.text = "Хранителю\nСеверного Фонаря"
+	address.text = tr("Хранителю\nСеверного Фонаря")
 	address.font_size = 24
 	address.pixel_size = 0.0025
 	address.position = Vector3(0,0.03,0.382)
@@ -274,47 +286,82 @@ func _fixtures() -> void:
 	builder.box(tent+Vector3(0,0.12,1.52),Vector3(0.83,0.2,1.3),BLUE)
 	_object(builder,tent+Vector3(0,0.15,1.52),Vector3(0.86,0.3,1.36),"tent","Спальник у палатки","Оценить место для сна")
 	var pet_at := local_ground(Vector2(40.2,22))
-	var dog = _object(builder,pet_at+Vector3.UP*0.42,Vector3(0.64,0.84,1.05),"pet","Пёс у калитки","Познакомиться").get_parent()
+	var cat = _object(builder,pet_at+Vector3.UP*0.29,Vector3(0.54,0.58,0.73),"pet","Кот у калитки","Познакомиться").get_parent()
 	var fur := [[],[],[]]
-	world._put(fur,2,Vector3(0,0.08,0),Vector3(0.44,0.5,0.87),WOOD)
-	world._put(fur,2,Vector3(0,0.37,0.38),Vector3(0.41,0.42,0.44),WOOD)
+	var black := Color("#34313b")
+	world._put(fur,2,Vector3(0,0.02,0),Vector3(0.32,0.36,0.57),black)
+	world._put(fur,2,Vector3(0,0.19,0.24),Vector3(0.32,0.29,0.31),black)
+	world._put(fur,0,Vector3(0.12,0.2,-0.28),Vector3(0.072,0.5,0.087),black,0,-0.2)
 	for side in [-1,1]:
-		world._put(fur,1,Vector3(side*0.16,0.6,0.28),Vector3(0.14,0.23,0.15),METAL)
-		for z in [-0.32,0.26]:
-			world._put(fur,0,Vector3(side*0.14,-0.24,z),Vector3(0.13,0.35,0.13),WOOD)
-	world._display(dog,fur)
+		world._put(fur,1,Vector3(side*0.11,0.33,0.22),Vector3(0.12,0.16,0.13),black)
+		world._put(fur,2,Vector3(side*0.07,0.20,0.365),Vector3(0.05,0.055,0.046),Color("#efd473"))
+		for z in [-0.18,0.17]:
+			world._put(fur,0,Vector3(side*0.1,-0.16,z),Vector3(0.09,0.26,0.09),black)
+	world._display(cat,fur)
 
 func _person(id: String, title: String, place: Vector2, coat: Color) -> Node3D:
 	var body: StaticBody3D = builder.resident(local_ground(place),"",PackedVector3Array(),coat)
 	var actor := body.get_parent() as Node3D
 	actor.name = id
-	actor.set_physics_process(false)
+	actor.use_navigation()
 	_bind(body,id,title,"Поговорить")
 	return actor
 
 func _people() -> void:
-	_person("shop","Лида, хозяйка магазина",Vector2(37.6,4.6),PALE)
-	_person("station","Дежурный станции",Vector2(54.6,-1.2),BLUE)
+	footpaths.build(BUILDINGS)
+	add_child(footpaths)
+	for post: String in POSTS: post_heights[post] = local_ground(POSTS[post])
+	var coats := {"vera":RED,"makar":GREEN,"nina":BLUE,"shop":PALE,"station":BLUE,"baker":CREAM,"porter":WOOD,"washer":RED.lightened(0.2),"watch":METAL}
 	for id: String in SHIFTS:
-		var coat: Color = {"vera":RED,"makar":GREEN,"nina":BLUE}[id]
-		actors[id] = _person(id,NAMES[id],POSTS[SHIFTS[id][0]],coat)
+		actors[id] = _person(id,NAMES[id],POSTS[SHIFTS[id][0]],coats[id])
+	for route: Array in [[Vector2(23,11),Vector2(28,11),Vector2(28,15),Vector2(23,15)],
+			[Vector2(42,8),Vector2(48,8),Vector2(48,6),Vector2(42,6)]]:
+		var start := local_ground(route[0])
+		var walk := PackedVector3Array()
+		for i in range(1,route.size()): walk.append(local_ground(route[i])-start)
+		var body: StaticBody3D = builder.resident(start,"",walk,GREEN if background.is_empty() else PALE)
+		body.collision_layer = 0
+		var actor = body.get_parent()
+		actor.site_world = world
+		actor.use_navigation()
+		background.append(actor)
 
 func update_hour(hour: float) -> void:
 	var period := Schedule.period(hour)
-	if current_period != period:
+	var day: int = journey.game_day()
+	var walking := fposmod(hour-5,6)>6-Schedule.WALK_HOURS
+	if moving or walking or period!=current_period or day!=current_day:
 		current_period = period
-		for id: String in actors:
-			var place: String = SHIFTS[id][period]
-			var actor: Node3D = actors[id]
-			actor.position = local_ground(POSTS[place])
-			actor.rotation.y = atan2(SQUARE.x-actor.position.x,SQUARE.y-actor.position.z)
+		current_day = day
+		moving = walking
+		_update_people(hour,day)
+	for actor in background:
+		var active := period!=3
+		if actor.visible==active: continue
+		actor.visible = active
+		actor.set_physics_process(active)
 	var act = journey.prival_act
 	if act is Dictionary:
 		_set_present("crate",not act.get("cargo",false))
-		sign_lamps.visible = act.get("sign",0) == 4
-		sign_light.visible = sign_lamps.visible
-		sign_panel.rotation.z = 0.0 if sign_lamps.visible else deg_to_rad(-11.0)
+		var repaired: bool = act.get("sign",0)==4
+		if sign_lamps.visible!=repaired:
+			sign_lamps.visible = repaired
+			sign_light.visible = repaired
+			sign_panel.rotation.z = 0.0 if repaired else deg_to_rad(-11.0)
 	_set_present("pet",journey.pet.is_empty())
+
+func _update_people(hour: float,day: int) -> void:
+	for id: String in actors:
+		var itinerary := Schedule.itinerary(id,hour,day)
+		var destination: Vector3 = post_heights[itinerary[0]]
+		if itinerary[2]>0:
+			var point: Vector2 = footpaths.between(POSTS[itinerary[0]],POSTS[itinerary[1]],itinerary[2])
+			var cell := Vector2i((point*4).round())
+			if not path_heights.has(cell): path_heights[cell] = local_ground(point).y
+			destination = Vector3(point.x,path_heights[cell],point.y)
+		var actor = actors[id]
+		if not actor.assigned: actor.rotation.y = atan2(SQUARE.x-destination.x,SQUARE.y-destination.z)
+		actor.follow_schedule(destination,not is_equal_approx(hour,journey.hour))
 
 func _set_present(id: String, present: bool) -> void:
 	var body: StaticBody3D = targets[id].get_parent()
@@ -323,12 +370,7 @@ func _set_present(id: String, present: bool) -> void:
 	body.collision_layer = 2 if present else 0
 
 func schedule_text(hour: float) -> String:
-	var period := Schedule.period(hour)
-	var lines := PackedStringArray()
-	for id: String in SHIFTS:
-		var places: Array = SHIFTS[id]
-		lines.append("%s сейчас %s. После %02d:00 — %s." % [NAMES[id],PLACES[places[period]],[11,17,23,5][period],PLACES[places[(period+1)%4]]])
-	return "\n".join(lines)
+	return Schedule.current_text(hour,journey.game_day())
 
 func _paving() -> void:
 	# Drape the forecourt and paths over the same sampled ground used by feet.

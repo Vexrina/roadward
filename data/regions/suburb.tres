@@ -1,0 +1,43 @@
+[gd_resource type="Resource" script_class="RegionData" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/region_data.gd" id="1"]
+[ext_resource type="Resource" path="res://data/stories/stops.tres" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = 6
+biome = "Пригород"
+density = 48
+amplitude = 0.84
+frequency = 0.006
+formation_falloff_m = 42
+surface = "asphalt"
+secondary_surfaces = {"gravel": 0.28, "dirt": 0.18}
+wear = 0.19
+flora = "deciduous"
+flora_weights = {"deciduous": 7, "scrub": 2}
+flora_seasons = {"deciduous": Vector4(1, 0.65, 0.14, 0.76), "scrub": Vector4(0.91, 0.83, 0.49, 1), "flowers": Vector4(0.89, 0.15, 0, 1)}
+flora_night = {"deciduous": 0.98, "scrub": 0.94, "flowers": 0.09}
+fauna = "fox"
+fauna_weights = {"fox": 2, "sheep": 4, "hare": 3, "owl": 1}
+civilization = 0.78
+decay_m = 210000
+forest_sound = 0.18
+music = "Дорожное радио"
+weather_table = "Пригород"
+roadside = {"marker_interval_m": 100, "lamp_radius_m": 300, "bus_interval_m": 1500, "rail_radius_m": 80, "rail_drop_m": 2, "poster_radius_m": 3000, "vegetation": "deciduous"}
+name_root = "Садов"
+poi_pool = {"Лагерь": 3, "Заправка": 4, "Смотровая": 1, "Гараж": 2, "Дом дорожника": 2, "Метеопост": 2, "Кафе": 4, "Ферма": 4}
+event_pool = {"abandoned_van": 2, "mud": 1, "radiator": 2, "roadside_swap": 3, "sheep": 1, "letter": 3, "lost_dog": 1, "guitar": 3, "comet": 1, "flat_tire": 3, "battery": 1, "spark": 2, "tow": 3, "canvas": 1, "marker": 2, "diesel": 3, "bridge": 2, "lantern": 3, "baker": 1, "jam": 2, "postcards": 3, "campfire": 1, "milk": 3, "wool": 3, "seedlings": 1, "pups": 2, "fox": 3, "hare": 1, "owl": 2, "flock": 3, "tracks": 1}
+ground = Color(0.596078, 0.654902, 0.466667, 1)
+foliage = Color(0.549020, 0.615686, 0.384314, 1)
+fog_color = Color(0.725490, 0.721569, 0.678431, 1)
+light_tint = Color(0.956078, 0.955451, 0.948549, 1)
+shoulder = Color(0.596863, 0.643922, 0.493333, 1)
+secondary_biomes = PackedStringArray("Степь", "Смешанный лес", "Малый город")
+story_pool = ExtResource("2")
+resident_roles = PackedStringArray("курьер", "садовник", "дачница")
+resident_shifts = PackedInt32Array(0, 1, 2, 2)
+residents = PackedStringArray("Капель", "Ветер", "Рассвет", "Тайга", "Искра", "Вьюга")
+albums = PackedInt32Array(6, 16, 22)
+ambience = PackedStringArray("wind", "leaves", "birds", "dog", "crickets")

@@ -1,0 +1,20 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/road_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"radiator"
+title = "Пар из-под капота"
+prop = "cans"
+scene_kind = "breakdown"
+regions = PackedInt32Array(0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
+hours = Vector2(0,24)
+weather = PackedStringArray()
+setup = "Автомобиль перегрелся. В радиаторе почти сухо."
+action = "Долить воды"
+cost = "water"
+reward = "reputation"
+outcome = "Пар рассеялся. Шофёр обещал предупредить остальных."
+minutes = 15
+once = true

@@ -2,6 +2,10 @@ extends SceneTree
 
 const Game = preload("res://scenes/main.tscn")
 const FieldMenu = preload("res://scripts/ui/field_menu.gd")
+class TestJourney extends "res://scripts/journey/journey.gd":
+	func save_game(_path: String = PERSIST_PATH, _background := false) -> bool:
+		return true
+
 var failures := 0
 
 func _init() -> void:
@@ -20,6 +24,7 @@ func contents(menu) -> String:
 
 func _run() -> void:
 	var game = Game.instantiate()
+	game.journey = TestJourney.new()
 	root.add_child(game)
 	game.show_page("")
 	game.card.show()
@@ -28,6 +33,23 @@ func _run() -> void:
 	menu.setup(game)
 	var trip = game.journey
 	expect(menu.tab_buttons.size() == 7, "Seven field tabs")
+	var grid: GridContainer = menu.entries.find_children("*","GridContainer",true,false)[0]
+	var cell: Button = grid.get_child(0)
+	var first: int = cell.get_meta("uid")
+	cell.pressed.emit()
+	expect(menu.selected == first,"Select by grid cell")
+	trip.inventory.move(trip.inventory.find(first),"belt")
+	menu.refresh()
+	expect(cell.is_inside_tree() and cell.get_meta("uid") != first,"Update existing grid in place")
+	cell.pressed.emit()
+	expect(menu.selected == cell.get_meta("uid"),"Refreshed cell selects its new item")
+	var shortcut := InputEventKey.new()
+	shortcut.physical_keycode = KEY_1
+	shortcut.pressed = true
+	expect(menu.handle(shortcut) and menu.selected == first,"Select belt item by number")
+	shortcut.physical_keycode = KEY_4
+	expect(not menu.handle(shortcut) and menu.selected == first,"Ignore empty belt slot")
+	trip.inventory.move(trip.inventory.find(first),"pack")
 	menu.tab_buttons.map.pressed.emit()
 	expect(menu.map_view == null and contents(menu).contains("навигатор"), "Locked map explains required item")
 	trip.paper_map = true
@@ -97,6 +119,44 @@ func _run() -> void:
 	expect(game.field_menu.tab == "journal" and contents(game.field_menu).contains("полке"), "Journal shortcut applies shelf lock")
 	game.show_page("map")
 	expect(game.field_menu.tab == "map" and game.field_menu.map_view == null, "Map shortcut applies missing-item lock")
+	game.field_menu.select_tab("craft")
+	game.take_action("kit/start/meals")
+	var chop: Button = game.field_menu._hold_button
+	expect(chop != null,"Chop a prepared portion")
+	if chop:
+		chop.pressed.emit()
+		expect(trip.inventory.cooking.phase == "raw","Click cannot bypass chopping")
+		chop.button_down.emit()
+		game.field_menu._process(0.5)
+		chop.button_up.emit()
+		expect(trip.inventory.cooking.phase == "raw","Interrupted chopping")
+		var use := InputEventKey.new()
+		use.physical_keycode = KEY_E
+		use.pressed = true
+		game._input(use)
+		game.field_menu._process(1.05)
+		use.pressed = false
+		game._input(use)
+		expect(trip.inventory.cooking.phase == "cut","Hold the interaction key to finish chopping")
+	trip.paper_map = true
+	await process_frame
+	await process_frame
+	var card_size: Vector2 = game.card.size
+	game.field_menu.select_tab("map")
+	await process_frame
+	expect(game.card.size.x > card_size.x,"Expanded map")
+	game.field_menu.select_tab("backpack")
+	await process_frame
+	await process_frame
+	expect(game.card.size == card_size,"Restore field menu bounds after viewing the map")
+	for id in ["coffee_cup","water","milk_coffee","juice","herbal_tea"]:
+		if not trip.inventory.first(id): trip.inventory.add(id)
+		game.show_page("inventory")
+		game.take_action("kit/consume/%d"%trip.inventory.first(id).uid)
+		game.car._update_camera(.1,false)
+		var mug: bool = id in ["coffee_cup","milk_coffee","herbal_tea"]
+		var driver = game.car.driver
+		expect(driver.tools.mug.visible == mug and driver.bottle.visible != mug,"Switch mug and bottle for "+id)
 	game.queue_free()
 	await process_frame
 	print("Field menu checks: ", failures, " failures")

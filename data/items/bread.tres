@@ -1,0 +1,17 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/bread.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"bread"
+label_key = "ITEM_BREAD"
+label = "Хлеб"
+group = "ingredient"
+mass_kg = 0.28
+stack_max = 4
+perishable = {"shelf_life_h": 56, "cold_factor": 0.35}
+use = {"action": "eat", "satiety": 9, "mood": 1}
+tags = PackedStringArray("market")
+scene = ExtResource("2")

@@ -1,0 +1,20 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/road_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"seedlings"
+title = "Саженцы в дороге"
+prop = "sprouts"
+scene_kind = "barter"
+regions = PackedInt32Array(0, 1, 2, 4, 6, 7)
+hours = Vector2(0,24)
+weather = PackedStringArray()
+setup = "У лесника подсыхают корни молодых деревьев."
+action = "Полить саженцы"
+cost = "water"
+reward = "reputation"
+outcome = "Земля в горшках потемнела."
+minutes = 15
+once = true

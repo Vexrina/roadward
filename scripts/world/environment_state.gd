@@ -4,9 +4,21 @@ extends RefCounted
 ## Positive signed age means the leading edge has crossed the observer.
 const Profile = preload("res://scripts/world/weather_profile.gd")
 const Regions = preload("res://scripts/world/region_sampler.gd")
-const INTERVAL := 440.0
-const HOLD := 36.0
-const DRY_MINUTES := 70.0
+const Stable := preload("res://scripts/world/stable_hash.gd")
+const REAL_SECONDS_PER_GAME_MINUTE := 2.0
+const INTERVAL := 3600.0
+const DRY_SECONDS := 420.0
+const HOLD := 60.0
+const CELL_METERS := 25.0
+const CACHE_SIZE := 96
+static var _samples := {}
+static var _lock := Mutex.new()
+static var real_seconds_per_game_minute := REAL_SECONDS_PER_GAME_MINUTE:
+	set(value):
+		_lock.lock()
+		real_seconds_per_game_minute = clampf(value, 1.0, 5.0)
+		_samples.clear()
+		_lock.unlock()
 const CLEAR := "Ясно"
 const CLOUD := "Облачно"
 const OVERCAST := "Пасмурно"
@@ -74,8 +86,13 @@ static func profiles() -> Dictionary:
 
 static func _roll(seed_value: int, stream: int) -> float:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash(Vector2i(seed_value,stream))
+	rng.seed = Stable.of(Vector2i(seed_value,stream))
 	return rng.randf()
+
+static func _climate(name: String) -> String:
+	var index := Regions.Profiles.NAMES.find(name)
+	if index < 0: return name
+	return Regions.Profiles.profile(index).weather_table
 
 static func _peak(region: String, roll: float, temperature: float) -> String:
 	var cache := _winter_weights if temperature<=0 else _summer_weights
@@ -99,7 +116,7 @@ static func _band(seed_value: int, index: int) -> Array:
 	var key := Vector2i(seed_value,index)
 	if not _bands.has(key):
 		if _bands.size() >= 96: _bands.clear()
-		_bands[key] = [_roll(seed_value,index*13+57),lerpf(6,14,_roll(seed_value,index*13+58))]
+		_bands[key] = [_roll(seed_value,index*13+57),lerpf(120,300,_roll(seed_value,index*13+58))]
 	return _bands[key]
 
 static func _summer(minutes: float) -> float:
@@ -109,14 +126,19 @@ static func _diurnal(minutes: float) -> float:
 	return 1.8*cos(TAU*(minutes/1440.0-.60))
 
 static func _envelope(age: float) -> float:
-	return smoothstep(-115.0, 24.0, age) * (1.0-smoothstep(52.0, 165.0, age))
+	return smoothstep(-510.0, 120.0, age) * (1.0-smoothstep(360.0, 1360.0, age))
 
-static func _state_at(path: Array, age: float, duration: float) -> Dictionary:
+static func _timing(peak: String, base: float) -> Vector2:
+	var transitions: int = 2*(PATHS[peak].size()-1)
+	var duration := minf(base, (1500.0-HOLD)/maxi(1,transitions))
+	return Vector2(duration, maxf(HOLD, 720.0-duration*transitions))
+
+static func _state_at(path: Array, age: float, duration: float, hold: float) -> Dictionary:
 	var count := path.size()-1
 	var arrival := count*duration
 	var rising := clampf(age/duration, 0, count)
-	var falling := clampf((age-arrival-HOLD)/duration, 0, count)
-	var outbound := age > arrival+HOLD
+	var falling := clampf((age-arrival-hold)/duration, 0, count)
+	var outbound := age > arrival+hold
 	var index := floori(falling if outbound else rising)
 	var source := count-index if outbound else index
 	var target := maxi(0,source-1) if outbound else mini(count,source+1)
@@ -132,9 +154,9 @@ static func _state_at(path: Array, age: float, duration: float) -> Dictionary:
 	# Remaining water from previous states decays in absolute time even if no chunk is loaded.
 	if outbound:
 		for step in range(count,0,-1):
-			var since := age - (arrival+HOLD+(count-step+.6)*duration)
+			var since := age - (arrival+hold+(count-step+.6)*duration)
 			if since < 0: break
-			var retention := 1.0-smoothstep(0,DRY_MINUTES,since)
+			var retention := 1.0-smoothstep(0,DRY_SECONDS,since)
 			var past: Profile = _profiles[path[step]]
 			wet = maxf(wet,past.wetness*retention)
 			snow = maxf(snow,past.snow*retention)
@@ -147,22 +169,45 @@ static func _state_at(path: Array, age: float, duration: float) -> Dictionary:
 		"light_tint":a.light_tint.lerp(b.light_tint,sky), "thunder":lerpf(float(a.label==STORM),float(b.label==STORM),sky)}
 
 static func sample(xz: Vector2, seed_value: int, absolute_minutes: float, heading := Vector2.ZERO) -> Dictionary:
+	var cell := Vector2i((xz/CELL_METERS).round())
+	var tick := roundi(absolute_minutes*4.0)
+	var direction := 0 if heading.is_zero_approx() else posmod(roundi(heading.angle()*180.0/PI),360)+1
+	var key := Vector4i(seed_value,cell.x,cell.y,tick)
+	_lock.lock()
+	if not _samples.has(key):
+		if _samples.size() >= CACHE_SIZE:
+			for oldest in _samples:
+				_samples.erase(oldest)
+				break
+		_samples[key] = {}
+	var courses: Dictionary = _samples[key]
+	if not courses.has(direction):
+		var course := Vector2.ZERO if direction == 0 else Vector2.from_angle(deg_to_rad(direction-1))
+		var sample_now := _sample_at(Vector2(cell)*CELL_METERS,seed_value,tick*.25,course)
+		sample_now.make_read_only()
+		courses[direction] = sample_now
+	var entry: Dictionary = courses[direction]
+	_lock.unlock()
+	return entry
+
+static func _sample_at(xz: Vector2, seed_value: int, absolute_minutes: float, heading: Vector2) -> Dictionary:
+	var scale := real_seconds_per_game_minute
 	var region: Dictionary = Regions.sample(xz,seed_value)
 	# The normal and speed stay fixed for a seed. Parallel bands have distinct event strengths.
 	if not _seeds.has(seed_value):
 		if _seeds.size() >= 32: _seeds.clear()
 		var angle := lerpf(-.92,.92,_roll(seed_value,11))
-		_seeds[seed_value] = [Vector2(sin(angle),cos(angle)),lerpf(56,83,_roll(seed_value,12)),560.0+70.0*_roll(seed_value,13)]
+		_seeds[seed_value] = [Vector2(sin(angle),cos(angle)),lerpf(3,8,_roll(seed_value,12)),2220.0+210.0*_roll(seed_value,13)]
 	var geometry: Array = _seeds[seed_value]
 	var direction: Vector2 = geometry[0]
 	var speed: float = geometry[1]
-	var phase: float = absolute_minutes-geometry[2]-xz.dot(direction)/speed
-	var band := floori((phase+190.0)/INTERVAL)
+	var phase: float = absolute_minutes*scale-geometry[2]-xz.dot(direction)/speed
+	var band := floori((phase+1600.0)/INTERVAL)
 	var age := phase-band*INTERVAL
 	var parameters := _band(seed_value,band)
 	var roll: float = parameters[0]
 	var duration: float = parameters[1]
-	var at_passage := absolute_minutes-age
+	var at_passage := absolute_minutes-age/scale
 	# Sample the season at passage to keep the event type stable throughout a front.
 	# Ambient temperature itself follows the continuous solar and seasonal cycles.
 	var summer := _summer(at_passage)
@@ -170,6 +215,7 @@ static func sample(xz: Vector2, seed_value: int, absolute_minutes: float, headin
 	var summer_now := _summer(absolute_minutes)
 	var day_temp_now := _diurnal(absolute_minutes)
 	var sampled: Dictionary = region.duplicate()
+	sampled.ambience = Regions.Profiles.ambient_layers(region.weights)
 	profiles()
 	var totals := {"cloud_cover":0.0,"fog_density":0.0,"precipitation":0.0,"wind":0.0,"sound":0.0,
 		"wetness":0.0,"snow":0.0,"snowfall":0.0,"ice":0.0,"temperature_c":0.0,"thunder":0.0}
@@ -177,10 +223,12 @@ static func sample(xz: Vector2, seed_value: int, absolute_minutes: float, headin
 	var tint := Color(0,0,0,1)
 	for name: String in region.weights:
 		var w: float = region.weights[name]
-		var climate: Array = CLIMATES[name]
+		var table := _climate(name)
+		var climate: Array = CLIMATES[table]
 		var temperature := lerpf(climate[2],climate[1],summer)+day_temp
-		var peak := _peak(name,roll,temperature)
-		var data := _state_at(PATHS[peak],age,duration)
+		var peak := _peak(table,roll,temperature)
+		var timing := _timing(peak,duration)
+		var data := _state_at(PATHS[peak],age,timing.x,timing.y)
 		var air := lerpf(climate[2],climate[1],summer_now)+day_temp_now+float(data.temperature_delta)
 		for key: String in totals:
 			if key == "ice": totals[key] += w*data.wetness*(1.0-smoothstep(-2,0,air))
@@ -193,7 +241,7 @@ static func sample(xz: Vector2, seed_value: int, absolute_minutes: float, headin
 			sampled.forecast_weather = peak
 	# Continuous local gusts and haze within one cloud band. Advection uses the
 	# same world velocity as the front and freezes with the absolute clock.
-	var advected := xz-direction*speed*absolute_minutes
+	var advected := xz-direction*speed*absolute_minutes*scale
 	var gust := sin(advected.x*.00067+seed_value*.173)*cos(advected.y*.00091-seed_value*.137)
 	totals.wind = clampf(totals.wind*(1.0+.12*gust),0,1)
 	totals.fog_density *= 1.0+.08*gust
@@ -204,35 +252,44 @@ static func sample(xz: Vector2, seed_value: int, absolute_minutes: float, headin
 	sampled.light_tint = tint * region.get("light_tint", Color.WHITE)
 	# Between systems the visible weather is clear. Forecast the next leading edge
 	# once the previous system (including its longest cloud train) has passed.
-	if age>210.0:
+	if age>1900.0:
 		age -= INTERVAL
 		band += 1
-		var forecast_climate: Array = CLIMATES[region.biome]
-		var crossing := absolute_minutes-age
+		var table := _climate(region.biome)
+		var forecast_climate: Array = CLIMATES[table]
+		var crossing := absolute_minutes-age/scale
 		var air := lerpf(forecast_climate[2],forecast_climate[1],_summer(crossing))+_diurnal(crossing)
-		sampled.forecast_weather = _peak(region.biome,_band(seed_value,band)[0],air)
+		sampled.forecast_weather = _peak(table,_band(seed_value,band)[0],air)
 	sampled.front_id = band
 	sampled.front_direction = direction
-	sampled.front_speed = speed
+	sampled.front_speed = speed * scale
+	sampled.speed_mps = speed
 	sampled.front_position = xz+direction*age*speed
 	sampled.front_bearing = direction if age>=0 else -direction
-	sampled.front_spread = 1.0-smoothstep(0,18,absf(age))
-	sampled.front_strength = smoothstep(-72,0,age)*(1.0-smoothstep(32,115,age))
-	sampled.cirrus = smoothstep(-120,-60,age)*(1.0-smoothstep(0,50,age))
-	sampled.front_eta_minutes = -age
-	sampled.ahead_eta_minutes = -age + heading.normalized().dot(direction)*1000.0/speed
+	sampled.front_spread = 1.0-smoothstep(0,100,absf(age))
+	sampled.front_strength = smoothstep(-460,0,age)*(1.0-smoothstep(360,1200,age))
+	sampled.cirrus = smoothstep(-580,-220,age)*(1.0-smoothstep(0,260,age))
+	sampled.front_eta_minutes = -age / scale
+	var ahead_point := ((xz+heading*1000.0)/CELL_METERS).round()*CELL_METERS
+	sampled.ahead_eta_minutes = (-age + (ahead_point-xz).dot(direction)/speed) / scale
 	sampled.ahead_weather = sampled.forecast_weather
 	if not heading.is_zero_approx():
-		var ahead := Regions.sample(xz+heading.normalized()*1000.0,seed_value)
-		var climate: Array = CLIMATES[ahead.biome]
+		var ahead := Regions.sample(ahead_point,seed_value)
+		var table := _climate(ahead.biome)
+		var climate: Array = CLIMATES[table]
 		var crossing: float = absolute_minutes+sampled.ahead_eta_minutes
 		var temperature := lerpf(climate[2],climate[1],_summer(crossing))+_diurnal(crossing)
-		sampled.ahead_weather = _peak(ahead.biome,_band(seed_value,band)[0],temperature)
+		sampled.ahead_weather = _peak(table,_band(seed_value,band)[0],temperature)
 	var dropping := [DRIZZLE,RAIN,HEAVY,STORM,SNOW,BLIZZARD]
-	var until_drops: float = 2.4*_band(seed_value,band)[1]
+	var next_duration: float = _band(seed_value,band)[1]
+	var timing := _timing(sampled.forecast_weather,next_duration)
+	var until_drops := 2.4*timing.x/scale
+	var until_ahead := 2.4*_timing(sampled.ahead_weather,next_duration).x/scale
 	sampled.precipitation_eta_minutes = sampled.front_eta_minutes+until_drops if sampled.forecast_weather in dropping else null
-	sampled.ahead_precipitation_eta_minutes = sampled.ahead_eta_minutes+until_drops if sampled.ahead_weather in dropping else null
+	sampled.ahead_precipitation_eta_minutes = sampled.ahead_eta_minutes+until_ahead if sampled.ahead_weather in dropping else null
 	sampled.pressure_hpa = 1018.0-13.0*_envelope(age)
-	sampled.pressure_trend = -13.0*(_envelope(age+0.5)-_envelope(age-0.5))*60.0
-	sampled.transition_minutes = duration
+	sampled.pressure_trend = -13.0*(_envelope(age+0.5)-_envelope(age-0.5))*60.0*scale
+	sampled.transition_minutes = timing.x/scale
+	sampled.hold_minutes = timing.y/scale
+	sampled.passage_minutes = (timing.y + 2.0*(PATHS[sampled.forecast_weather].size()-1)*timing.x)/scale
 	return sampled

@@ -1,0 +1,14 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/audio/track_def.gd" id="1"]
+[ext_resource type="AudioStream" path="res://assets/music/road_07_0.ogg" id="2"]
+[ext_resource type="AudioStream" path="res://assets/music/road_07_1.ogg" id="3"]
+[ext_resource type="AudioStream" path="res://assets/music/road_07_2.ogg" id="4"]
+
+[resource]
+script = ExtResource("1")
+style = "Синтвейв"
+mood = "Бодрое"
+region = "Пустыня"
+tempo = 111
+tracks = Array[AudioStream]([ExtResource("2"), ExtResource("3"), ExtResource("4")])

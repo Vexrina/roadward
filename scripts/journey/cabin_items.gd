@@ -11,13 +11,11 @@ func _ready() -> void:
 	add_child(rack)
 	add_child(notebook)
 	add_child(navigator)
-	notebook.position = Vector3(0.55,1.26,-0.79)
 	notebook.rotation.y = -0.15
 	_box(notebook, Vector3.ZERO, Vector3(0.25,0.023,0.18), Color("#e8d7b4"))
 	for side in [-1,1]:
 		_box(notebook, Vector3.UP*side*0.014, Vector3(0.26,0.005,0.19), Color("#975634"))
 	_box(notebook, Vector3(0.075,0.019,0), Vector3(0.014,0.005,0.19), Color("#41392f"))
-	navigator.position = Vector3(0.16,1.36,-0.80)
 	_box(navigator, Vector3(0,-0.085,0), Vector3(0.052,0.09,0.045), Color("#484641"))
 	_box(navigator, Vector3.ZERO, Vector3(0.22,0.135,0.035), Color("#303735"))
 	_box(navigator, Vector3(0,0,0.019), Vector3(0.195,0.105,0.005), Color("#95bb9b"))
@@ -39,6 +37,9 @@ func _box(parent: Node3D, at: Vector3, dimensions: Vector3, color: Color) -> Mes
 
 func sync(car, journey) -> void:
 	vehicle = car
+	notebook.position = journey.vehicle_config.notebook
+	navigator.position = journey.vehicle_config.navigator
+	rack.position = journey.vehicle_config.media_rack
 	rack.sync(journey)
 	notebook.visible = journey.notebook_location == "shelf"
 	navigator.visible = journey.navigator_location == "dashboard"

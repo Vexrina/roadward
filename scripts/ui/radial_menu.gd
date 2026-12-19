@@ -12,12 +12,14 @@ var page := 0
 var selected := -1
 var pointer := Vector2.ZERO
 var progress := -1.0
+var held := 0.0
 var _sound := AudioStreamPlayer.new()
 var _appearance: Tween
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sound.bus = "SFX"
 	add_child(_sound)
 	var tone := AudioStreamWAV.new()
 	tone.format = AudioStreamWAV.FORMAT_16_BITS
@@ -32,8 +34,10 @@ func _ready() -> void:
 	hide()
 
 func open(label: String, offered: Array, duration: bool) -> void:
-	title = label
+	title = tr(label)
 	actions = offered.duplicate(true)
+	for action: Dictionary in actions: action.label = tr(action.label)
+	held = 0
 	page = 0
 	selected = -1
 	pointer = Vector2.ZERO
@@ -80,6 +84,58 @@ func chosen_id() -> String:
 func _caption(pos: Vector2, width_px: float, words: String, font_size: int, color: Color) -> void:
 	draw_multiline_string(ThemeDB.fallback_font, pos - Vector2(width_px/2,0), words, HORIZONTAL_ALIGNMENT_CENTER, width_px, font_size, 3, color)
 
+const ICONS := {
+	"bag":preload("res://assets/actions/bag.svg"),
+	"take":preload("res://assets/actions/take.svg"),
+	"talk":preload("res://assets/actions/talk.svg"),
+	"fire":preload("res://assets/actions/fire.svg"),
+	"can":preload("res://assets/actions/can.svg"),
+	"door":preload("res://assets/actions/door.svg"),
+	"book":preload("res://assets/actions/book.svg"),
+	"music":preload("res://assets/actions/music.svg"),
+	"moon":preload("res://assets/actions/moon.svg"),
+	"compass":preload("res://assets/actions/compass.svg"),
+	"cook":preload("res://assets/actions/cook.svg"),
+}
+
+func _icon(id: String) -> Texture2D:
+	if id.begins_with("kit/"): id = id.get_slice("/",1)
+	match id.get_slice("/",0):
+		"sleep","rest": return ICONS.moon
+		"npc","traveler","encounter","prival": return ICONS.talk
+		"exit","board","open","close": return ICONS.door
+		"pour","pump","fill","siphon","buy": return ICONS.can
+		"visit_stop","local_story","open_notebook","take_notebook": return ICONS.book
+		"collect","take","move","leave","store": return ICONS.take
+		"radio","music": return ICONS.music
+		"cook","chop","stir","tea","eat","consume": return ICONS.cook
+		"fire","camp": return ICONS.fire
+		"panel","forecast","open_navigator": return ICONS.compass
+	return ICONS.bag
+
+func select_sector(index: int) -> void:
+	if index>=0 and index<count() and progress<0:
+		aim(Vector2.from_angle((index+.5)*TAU/count()-PI/2)*120)
+
+const SHORT := {
+	"exit":"Выйти","board":"Сесть","panel":"Панель","sleep":"Отдохнуть","forecast":"Прогноз",
+	"open_notebook":"Дневник","shelve_notebook":"На полку","pack_notebook":"В рюкзак",
+	"take_notebook":"Блокнот","open_navigator":"Навигатор","mount_navigator":"Закрепить",
+	"take_paper_map":"Карта","local_story":"Прочесть","visit_stop":"Записаться",
+	"collect":"Подобрать","npc":"Поговорить","traveler":"Поговорить","encounter":"Осмотреть",
+	"open":"Открыть","close":"Закрыть","pour":"Долить","store":"Положить","take":"Забрать"
+}
+
+func _short(item: Dictionary) -> String:
+	var id := str(item.id).get_slice("/",0)
+	var label := str(item.label).get_slice(" · ",0)
+	if SHORT.has(id): label = tr(SHORT[id])
+	elif id=="radio": label = label.get_slice(" ",0)
+	elif label.length()>12 and label.contains(" "):
+		var first := label.get_slice(" ",0)
+		if first.length()>=5: label = first
+	return label.left(11)+"…" if label.length()>12 else label
+
 func _draw() -> void:
 	var center := size / 2
 	if progress >= 0:
@@ -103,11 +159,15 @@ func _draw() -> void:
 		draw_line(points[0],points[-1],PAPER,1,true)
 		var item: Dictionary = actions[page_start(page)+i]
 		var at := center + Vector2.from_angle(angle+step*0.5)*121
-		_caption(at - Vector2(0,8),90,str(item.get("icon","◆")),21,INK if active else HONEY)
-		_caption(at + Vector2(0,10),94,str(item.label),14,INK if active else PAPER)
+		draw_texture_rect(_icon(item.id),Rect2(at-Vector2(12,26),Vector2(24,24)),false,INK if active else HONEY)
+		var short := _short(item)
+		var font_size := 13 if short.length()>9 else 14
+		_caption(at + Vector2(0,14),102,short,font_size,INK if active else PAPER)
 	draw_circle(center,60,PAPER)
-	_caption(center,114,title,16,INK)
+	var caption := str(actions[page_start(page)+selected].label) if selected>=0 else title
+	_caption(center-Vector2(0,10),105,caption,14,INK)
+	if held>0: draw_arc(center,57,-PI/2,held*TAU-PI/2,42,HONEY,4,true)
 	if paginated():
-		_caption(center+Vector2(0,OUTER+25),350,"Колесо / LB · RB    %d / %d" % [page+1,pages()],16,PAPER)
+		_caption(center+Vector2(0,OUTER+25),350,tr("Колесо / LB · RB    %d / %d") % [page+1,pages()],16,PAPER)
 	if pointer.length() >= DEAD_ZONE:
 		draw_circle(center+pointer,3,Color.WHITE)

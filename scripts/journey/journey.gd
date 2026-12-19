@@ -1,13 +1,16 @@
 extends RefCounted
 
+const RoadLife := preload("res://scripts/world/road_life.gd")
+const ItemActions := preload("res://scripts/items/item_actions.gd")
+const Inventory := preload("res://scripts/items/inventory.gd")
+const VehicleModel := preload("res://scripts/vehicle/vehicle_config.gd")
+const PlaceNames := preload("res://scripts/station/place_names.gd")
 const Road := preload("res://scripts/world/world.gd")
 const Climate := preload("res://scripts/world/environment_state.gd")
 const SleepProfiles := preload("res://scripts/journey/sleep_profiles.gd")
 const PrivalAct := preload("res://scripts/prival/prival_act.gd")
 const STOP := 2500.0
 const NEAR := 26.0
-# Percentage points per metre. A full tank covers 125 km on a serviced engine.
-const FUEL_RATE := 0.0008
 const OIL_RATE := 0.00028
 const TIRE_RATE := 0.00036
 const PEOPLE := ["Вера, почтальон", "Макар, механик", "Ася, фотограф", "Лев, музыкант", "Нина, радистка"]
@@ -37,18 +40,83 @@ const SAVE_FIELDS := ["endless", "distance", "route", "hour", "fuel", "oil", "ti
 const PERSIST_PATH := "user://roadward_journey.json"
 
 const ROUTE_FIELDS := ["route_seed", "segment_id", "car_x", "car_heading", "camp_stories", "route_pose", "stop_visits", "signed_stop_id", "odometer", "tire_type"]
-const TIRE_NAMES := {"summer":"летние", "winter":"зимние", "offroad":"внедорожные"}
+const TIRE_NAMES := {"summer":"летние", "winter":"зимние","studded":"зимние с шипами","allseason":"всесезонные", "offroad":"внедорожные"}
+# Matches the chassis order, left front/rear then right front/rear.
+const WHEEL_NAMES := ["Переднее левое","Заднее левое","Переднее правое","Заднее правое"]
+const WHEEL_CODES := ["ПЛ","ЗЛ","ПП","ЗП"]
+var wheel_condition := [90.0,90.0,90.0,90.0]
+var wheel_pressure := [2.2,2.2,2.2,2.2]
+var wheel_load := [1.0,1.0,1.0,1.0]
+var inventory := Inventory.new()
+var vehicle_config: Resource = preload("res://scripts/vehicle/wagon.tres"):
+	set(value):
+		if vehicle_config != value: wheel_pressure.fill(value.tire_pressure_bar)
+		vehicle_config = value
+		inventory.configure(value)
+var vehicle_id := "wagon":
+	set(value):
+		if not VehicleModel.available().has(value): return
+		var path := "res://scripts/vehicle/%s.tres" % value
+		if not ResourceLoader.exists(path): return
+		vehicle_id = value
+		vehicle_config = load(path)
+var appearance := {"body":0,"face":0,"skin":0,"hair":0}
+var tire_pressure: float:
+	get: return wheel_pressure.min()
+	set(value): wheel_pressure.fill(value)
+var drive_speed := 0.0
+var loose_surface := 0.0
+var surface_wetness := 0.0
+var item_feedback := ""
+var item_animation := ""
+var roadside_state := {}
 var tire_type := "summer"
+
+func _init() -> void:
+	inventory.configure(vehicle_config)
+	inventory.setup()
+
+func pour_fuel(seconds: float, uid: int) -> float:
+	var can := inventory.can_at("hand")
+	if not can or can.uid != uid or can.fuel_type != inventory.fuel_type: return 0.0
+	if not is_finite(seconds) or seconds <= 0 or fuel >= 100: return 0.0
+	var space := (100.0-fuel)*inventory.tank_liters/100.0
+	var amount := minf(seconds,minf(can.liters,space))
+	if amount <= 0: return 0.0
+	can.liters = maxf(0,can.liters-amount)
+	fuel = minf(100.0,fuel+amount*100.0/inventory.tank_liters)
+	inventory.revision += 1
+	return amount
+
+func move_can(place: String) -> bool:
+	return inventory.move(inventory.can_at("hand" if place == "trunk" else "trunk"),place)
+
+func item_options(kind: String) -> Array:
+	return ItemActions.options(self,kind)
+
 var route_pose: Dictionary = {}
 var observer_xz := Vector2.INF
+var _conditions := {}
+var _conditions_xz := Vector2.INF
+var _conditions_minutes := -1.0
+var _conditions_seed := -1
+var _conditions_scale := -1.0
 
 func absolute_minutes() -> float:
 	return game_day() * 1440.0 + hour * 60.0
 
 func local_conditions() -> Dictionary:
 	var xz := observer_xz if observer_xz.is_finite() else Vector2(route_pose.get("x", car_x), route_pose.get("z", -distance))
-	return Climate.sample(xz, route_seed, absolute_minutes(), Vector2.ZERO)
+	var minutes := absolute_minutes()
+	if _conditions_xz!=xz or _conditions_minutes!=minutes or _conditions_seed!=route_seed or _conditions_scale!=Climate.real_seconds_per_game_minute:
+		_conditions_xz = xz
+		_conditions_minutes = minutes
+		_conditions_seed = route_seed
+		_conditions_scale = Climate.real_seconds_per_game_minute
+		_conditions = Climate.sample(xz,route_seed,minutes)
+	return _conditions
 var stop_visits: Dictionary = {}
+var legacy_stations := {}
 var signed_stop_id := ""
 var odometer := 0.0
 var route_seed := 107
@@ -60,8 +128,12 @@ var current_stop_id := ""
 var car_x := 0.0
 var car_heading := 0.0
 var last_path_length := 0.0
-var held_fuel := 0.0
-var trunk_fuel := 0.0
+var held_fuel: float:
+	get: return inventory.fuel_percent("hand")
+	set(value): inventory.set_fuel_percent("hand",value)
+var trunk_fuel: float:
+	get: return inventory.fuel_percent("trunk")
+	set(value): inventory.set_fuel_percent("trunk",value)
 var camp_stories: Dictionary = {}
 var active_camp_id := ""
 enum RadioStory { INTRO, NEED_FUEL, BOUGHT_FUEL, REPAIRING, ON_AIR, COMPLETE }
@@ -84,14 +156,30 @@ var route := 0
 var hour := 6.25
 var fuel := 78.0
 var oil := 85.0
-var tires := 90.0
-var dirt := 4.0
+var tires: float:
+	get: return wheel_condition.min()
+	set(value): wheel_condition.fill(value)
+var mud := 0.0
+var dirt := 4.0:
+	set(value):
+		if value < dirt and dirt > 0.0: mud *= value / dirt
+		dirt = value
 var energy := 85.0
-var food := 3
-var water := 3
-var scrap := 2
-var parts := 1
-var meals := 0
+var food: int:
+	get: return inventory.amount("food")
+	set(value): inventory.set_count("food",value)
+var water: int:
+	get: return inventory.amount("water")
+	set(value): inventory.set_count("water",value)
+var scrap: int:
+	get: return inventory.amount("scrap")
+	set(value): inventory.set_count("scrap",value)
+var parts: int:
+	get: return inventory.amount("parts")
+	set(value): inventory.set_count("parts",value)
+var meals: int:
+	get: return inventory.amount("meals")
+	set(value): inventory.set_count("meals",value)
 var coins := 12
 var tokens := 0
 var reputation := 0
@@ -114,13 +202,18 @@ var chapter := 0
 var destination := -1
 var arrived := false
 var route_choices: Dictionary = {}
-var save_version := 2
+var save_version := 3
+const SaveJob := preload("res://scripts/journey/save_job.gd")
+var _pending_save: SaveJob
+var _recovered_path := ""
 var interior_level := 0
 var parcel_destination := -1
 var parcel_origin := -1
 var events_done: Dictionary = {}
 var stop_changes := {}
-var found_items := {}
+var found_items: Dictionary:
+	get: return inventory.found()
+	set(value): inventory.replace_found(value)
 var gathered: Dictionary = {}
 var fishing_spot := ""
 var hydration := 100.0
@@ -144,18 +237,28 @@ func _valid_needs(value: Variant) -> bool:
 		if field != "good_sleep_until" and number > 100: return false
 	return true
 
-func sleep_preview(place: String) -> Dictionary:
-	# The companion follows the walker and rides in the cabin (vehicle.gd).
-	_sleep_offer = SleepProfiles.estimate(place, local_conditions(), hour, satiety,
-		restedness, not pet.is_empty(), not music.is_empty())
+func sleep_preview(place: String, until_rested := false) -> Dictionary:
+	if place == "ground" and inventory.carrying_fuel():
+		sleep_cancel()
+		return {}
+	var climate := local_conditions()
+	if place in ["ground","chair","tent"]:
+		climate = climate.duplicate()
+		climate.wind *= 1.0-inventory.protection("wind")
+		climate.precipitation *= 1.0-inventory.protection("rain")
+	_sleep_offer = SleepProfiles.estimate(place, climate, hour, satiety,
+		restedness, not pet.is_empty(), not music.is_empty(), hydration, inventory.protection("warmth"),
+		inventory.odor(), until_rested, inventory.cabin_fill())
 	if _sleep_offer.is_empty(): return {}
 	_sleep_serial += 1
 	_sleep_offer.id = _sleep_serial
 	_sleep_offer.elapsed = elapsed
 	_sleep_offer.satiety = satiety
+	_sleep_offer.hydration = hydration
 	_sleep_offer.restedness = restedness
 	_sleep_offer.pet = pet
 	_sleep_offer.music = music
+	_sleep_offer.revision = inventory.revision
 	return _sleep_offer.duplicate()
 
 func sleep_cancel() -> void:
@@ -165,7 +268,7 @@ func sleep_commit(id: int) -> bool:
 	if _sleep_offer.is_empty() or _sleep_offer.id != id or _sleep_offer.elapsed != elapsed:
 		return false
 	# Another passenger can use shared supplies while the driver's preview is open.
-	if _sleep_offer.satiety != satiety or _sleep_offer.restedness != restedness or _sleep_offer.pet != pet or _sleep_offer.music != music:
+	if _sleep_offer.revision != inventory.revision or _sleep_offer.hydration != hydration or _sleep_offer.satiety != satiety or _sleep_offer.restedness != restedness or _sleep_offer.pet != pet or _sleep_offer.music != music:
 		sleep_cancel()
 		return false
 	var offer := _sleep_offer
@@ -186,10 +289,10 @@ func stamina_factor() -> float:
 	return 1.0 - 0.50 * _need_deficit()
 
 func walk_factor() -> float:
-	return 1.0 - 0.25 * _need_deficit()
+	return (1.0 - 0.25 * _need_deficit()) * inventory.pace()
 
 func accuracy_factor() -> float:
-	return 1.0 - 0.30 * _need_deficit()
+	return 1.0 - (0.20 if inventory.bonus_until > elapsed else 0.30) * _need_deficit()
 
 func walked(metres: float, running: bool) -> void:
 	if not is_finite(metres) or metres <= 0: return
@@ -199,11 +302,13 @@ func walked(metres: float, running: bool) -> void:
 	energy = clampf(energy - effort * 0.008, 0, 100.0 * stamina_factor())
 
 func needs_text() -> String:
-	var text := "Сытость %d%% · Вода в организме %d%% · Бодрость %d%%\nВыносливость %d/%d" % [
+	var text := tr("Сытость %d%% · Вода в организме %d%% · Бодрость %d%%\nВыносливость %d/%d") % [
 		roundi(satiety), roundi(hydration), roundi(restedness), roundi(energy), roundi(100 * stamina_factor())]
 	if _need_deficit() > 0.005:
-		text += "\nШаг %d%% · точность %d%%" % [roundi(100 * walk_factor()), roundi(100 * accuracy_factor())]
-	if elapsed < good_sleep_until: text += "\nПосле уютной ночёвки хорошее настроение."
+		text += tr("\nШаг %d%% · точность %d%%") % [roundi(100 * walk_factor()), roundi(100 * accuracy_factor())]
+	if inventory.mood > 0: text += tr("\nНастроение +%d") % ceili(inventory.mood)
+	if inventory.bonus_until > elapsed: text += tr(" · точность выше ещё %.1f ч") % (inventory.bonus_until-elapsed)
+	if elapsed < good_sleep_until: text += tr("\nПосле уютной ночёвки хорошее настроение.")
 	return text
 
 func camp_presence(id: String, nearby: bool) -> void:
@@ -228,26 +333,26 @@ func _has_full_can() -> bool:
 func camp_dialogue() -> String:
 	match _radio_stage():
 		RadioStory.INTRO:
-			return "Слышишь тишину? Передатчик цел, а генератор встал. Купишь полную канистру на АЗС?"
+			return tr("Слышишь тишину? Передатчик цел, а генератор встал. Купишь полную канистру на АЗС?")
 		RadioStory.NEED_FUEL:
-			return "На АЗС продают канистры за четыре монеты. Мне нужна одна полная для генератора."
+			return tr("На АЗС продают канистры за четыре монеты. Мне нужна одна полная для генератора.")
 		RadioStory.BOUGHT_FUEL:
-			return "Привёз бензин? Пока работает генератор, я смогу поймать северную почту." if _has_full_can() else "Мне нужна полная канистра. Купи её у кассы и привези сюда."
+			return tr("Привёз бензин? Пока работает генератор, я смогу поймать северную почту.") if _has_full_can() else tr("Мне нужна полная канистра. Купи её у кассы и привези сюда.")
 		RadioStory.REPAIRING:
-			return "Пока ты в дороге, я настрою антенну. Заезжай после следующего выезда."
+			return tr("Пока ты в дороге, я настрою антенну. Заезжай после следующего выезда.")
 		RadioStory.ON_AIR:
-			return "Ответили! На севере записали наши позывные. Вот твои шесть монет и жетон радиста."
-	return "В эфире Северная почта. Твой позывной здесь помнят."
+			return tr("Ответили! На севере записали наши позывные. Вот твои шесть монет и жетон радиста.")
+	return tr("В эфире Северная почта. Твой позывной здесь помнят.")
 
 func camp_choices() -> Dictionary:
 	var choices := {}
 	match _radio_stage():
-		RadioStory.INTRO: choices.accept = "Привезу канистру."
+		RadioStory.INTRO: choices.accept = tr("Привезу канистру.")
 		RadioStory.BOUGHT_FUEL:
-			if _has_full_can(): choices.deliver = "Забирай канистру."
-		RadioStory.ON_AIR: choices.reward = "Рад, что связь вернулась. Спасибо!"
-	choices.leave = "До встречи, Нина."
-	choices.ask = "Кого ты пытаешься услышать?"
+			if _has_full_can(): choices.deliver = tr("Забирай канистру.")
+		RadioStory.ON_AIR: choices.reward = tr("Рад, что связь вернулась. Спасибо!")
+	choices.leave = tr("До встречи, Нина.")
+	choices.ask = tr("Кого ты пытаешься услышать?")
 	return choices
 
 func camp_reply(choice: String) -> String:
@@ -255,10 +360,10 @@ func camp_reply(choice: String) -> String:
 		return ""
 	match choice:
 		"ask":
-			return "Северную почту. Раньше брат выходил на связь каждый вечер, когда почтовая машина проходила перевал."
+			return tr("Северную почту. Раньше брат выходил на связь каждый вечер, когда почтовая машина проходила перевал.")
 		"accept":
 			camp_stories[active_camp_id] = RadioStory.NEED_FUEL
-			return "В дневнике новое поручение Нины."
+			return tr("В дневнике новое поручение Нины.")
 		"deliver":
 			if held_fuel >= CAN_CAPACITY:
 				held_fuel = 0
@@ -271,13 +376,25 @@ func camp_reply(choice: String) -> String:
 			coins += 6
 			tokens += 1
 			reputation += 1
-			return "Связь с Северной почтой восстановлена. Получено 6 монет и жетон радиста."
+			return tr("Связь с Северной почтой восстановлена. Получено 6 монет и жетон радиста.")
 	return ""
 
 func new_game(is_endless: bool) -> void:
+	finish_save()
 	var fresh: RefCounted = get_script().new()
-	for field in SAVE_FIELDS + NEW_FIELDS + ACTIVITY_FIELDS + CARGO_FIELDS + ROUTE_FIELDS + FIELD_FIELDS:
-		set(field, fresh.get(field))
+	inventory = fresh.inventory
+	roadside_state = {}
+	legacy_stations = {}
+	vehicle_id = fresh.vehicle_id
+	appearance = fresh.appearance
+	tire_pressure = vehicle_config.tire_pressure_bar
+	wheel_load.fill(1.0)
+	loose_surface = 0.0
+	surface_wetness = 0.0
+	mud = 0.0
+	drive_speed = 0.0
+	for field in SAVE_FIELDS + NEW_FIELDS + ACTIVITY_FIELDS + ROUTE_FIELDS + FIELD_FIELDS:
+		if field not in Inventory.STOCK and field != "found_items": set(field, fresh.get(field))
 	for field in ["satiety","restedness","good_sleep_until","prival_act"]:
 		set(field, fresh.get(field))
 	sleep_cancel()
@@ -297,28 +414,33 @@ func record_explored_edge(edge: String) -> void:
 		explored_edges[edge] = true
 
 func field_actions(kind: String) -> Dictionary:
-	var choices := {}
+	var choices := ItemActions.choices(self,kind)
 	match kind:
 		"noticeboard":
-			if not paper_map: choices.take_paper_map = "Взять бумажную карту"
-			if notebook_location == "missing": choices.take_notebook = "Взять дорожный блокнот"
+			if not paper_map: choices.take_paper_map = tr("Взять бумажную карту")
+			if notebook_location == "missing": choices.take_notebook = tr("Взять дорожный блокнот")
 		"counter":
 			if navigator_location == "missing" and coins >= NAVIGATOR_PRICE:
-				choices.buy_navigator = "Купить навигатор · %d монет" % NAVIGATOR_PRICE
+				choices.buy_navigator = tr("Купить навигатор · %d монет") % NAVIGATOR_PRICE
 		"dashboard":
-			if notebook_location == "pack": choices.shelve_notebook = "Положить блокнот на полку"
+			if notebook_location == "pack": choices.shelve_notebook = tr("Положить блокнот на полку")
 			if notebook_location == "shelf":
-				choices.open_notebook = "Открыть блокнот на полке"
-				choices.pack_notebook = "Убрать блокнот в рюкзак"
-			if navigator_location == "pack": choices.mount_navigator = "Закрепить навигатор"
-			if navigator_location == "dashboard": choices.open_navigator = "Открыть навигатор"
+				choices.open_notebook = tr("Открыть блокнот на полке")
+				choices.pack_notebook = tr("Убрать блокнот в рюкзак")
+			if navigator_location == "pack": choices.mount_navigator = tr("Закрепить навигатор")
+			if navigator_location == "dashboard": choices.open_navigator = tr("Открыть навигатор")
 		"navigator":
 			if navigator_location == "dashboard":
-				return {"nav_course":"Курс", "nav_junctions":"Ближайшие перекрёстки", "nav_marks":"Отметки"}
+				return {"nav_course":tr("Курс"), "nav_junctions":tr("Ближайшие перекрёстки"), "nav_marks":tr("Отметки")}
 	return choices
 
 func perform_field_action(kind: String, id: String) -> bool:
+	item_feedback = ""
+	item_animation = ""
 	if not field_actions(kind).has(id): return false
+	if id.begins_with("kit/"):
+		item_feedback = ItemActions.perform(self,kind,id)
+		return not item_feedback.is_empty()
 	match id:
 		"take_paper_map": paper_map = true
 		"take_notebook", "pack_notebook": notebook_location = "pack"
@@ -335,15 +457,21 @@ func field_pack_slots() -> int:
 
 func field_pack_text() -> String:
 	var items := PackedStringArray()
-	if paper_map: items.append("Бумажная карта")
-	if navigator_location == "pack": items.append("Навигатор")
-	if notebook_location == "pack": items.append("Дорожный блокнот")
+	if paper_map: items.append(tr("Бумажная карта"))
+	if navigator_location == "pack": items.append(tr("Навигатор"))
+	if notebook_location == "pack": items.append(tr("Дорожный блокнот"))
 	if items.is_empty(): return ""
-	return "Полевые предметы (%d сл.) · %s" % [field_pack_slots(), ", ".join(items)]
+	return tr("Полевые предметы (%d сл.) · %s") % [field_pack_slots(), ", ".join(items)]
 
-func field_snapshot() -> Dictionary:
-	return {"paper_map":paper_map, "notebook_location":notebook_location, "navigator_location":navigator_location,
+func field_snapshot(include_inventory := true) -> Dictionary:
+	var state := {"paper_map":paper_map, "notebook_location":notebook_location, "navigator_location":navigator_location,
 		"navigator_mode":navigator_mode, "explored_edges":explored_edges.duplicate()}
+	if include_inventory:
+		state.inventory = inventory.snapshot()
+		state.vehicle_id = vehicle_id
+		state.appearance = appearance.duplicate()
+		state.roadside_state = roadside_state.duplicate(true)
+	return state
 
 func _valid_field_snapshot(value: Variant) -> bool:
 	if not value is Dictionary or not value.get("paper_map") is bool: return false
@@ -357,6 +485,16 @@ func _valid_field_snapshot(value: Variant) -> bool:
 
 func apply_field_snapshot(value: Dictionary) -> bool:
 	if not _valid_field_snapshot(value): return false
+	if value.has("inventory"):
+		if not VehicleModel.available().has(value.get("vehicle_id")): return false
+		if not RoadLife.valid_state(value.get("roadside_state",{})) or not _valid_appearance(value.get("appearance")): return false
+		var candidate := Inventory.new()
+		candidate.configure(load("res://scripts/vehicle/%s.tres" % value.vehicle_id))
+		if not candidate.restore(value.inventory): return false
+		vehicle_id = value.vehicle_id
+		inventory = candidate
+		appearance = value.appearance.duplicate()
+		roadside_state = value.get("roadside_state",{}).duplicate(true)
 	for field in FIELD_FIELDS:
 		set(field, value[field])
 	explored_edges = explored_edges.duplicate()
@@ -365,6 +503,9 @@ func apply_field_snapshot(value: Dictionary) -> bool:
 func stop_number() -> int:
 	if walking_station >= 0: return walking_station
 	return roundi(distance / STOP)
+
+func station_kind() -> String:
+	return Road.RouteGraph.station_kind(route_seed,route,stop_number(),legacy_stations)
 
 func record_stop_visit(id: String) -> int:
 	if id.is_empty():
@@ -395,25 +536,61 @@ func game_day() -> int:
 	var departure := fposmod(snappedf(hour - elapsed, 0.000001), 24.0)
 	return floori((elapsed + departure + 0.0000001) / 24.0)
 
+var _food_time := -1
+var _food_seed := -1
+var _food_position := Vector2.INF
+var _food_temperature := 20.0
+
+func _food_ambient() -> float:
+	var interval := floori(absolute_minutes()/15.0)
+	var pos := observer_xz if observer_xz.is_finite() else Vector2(car_x,-distance)
+	if _food_seed != route_seed or _food_time != interval or pos.distance_squared_to(_food_position) >= 10000:
+		_food_position = pos
+		_food_time = interval
+		_food_seed = route_seed
+		_food_temperature = local_conditions().temperature_c
+	return _food_temperature
+
 func _advance_clock(hours: float, sleeping := false) -> void:
 	if not is_finite(hours) or hours <= 0: return
-	elapsed += hours
-	hour = fposmod(hour + hours, 24.0)
+	var remaining := hours
+	while remaining > 0.0:
+		var step := minf(remaining,0.25-fposmod(hour,0.25))
+		inventory.advance(step,_food_ambient())
+		hour = fposmod(hour+step,24.0)
+		elapsed += step
+		remaining -= step
+	RoadLife.advance(self,hours)
 	satiety = maxf(0.0, satiety - hours * (1.2 if sleeping else 2.8))
 	hydration = maxf(0.0, hydration - hours * (1.35 if sleeping else 3.2))
 	if not sleeping:
 		restedness = maxf(0.0, restedness - hours * 3.0)
 		energy = minf(energy, 100.0 * stamina_factor())
 
+func _fuel_rate() -> float:
+	var rate: float = vehicle_config.fuel_rate(drive_speed,inventory.cargo_mass())
+	return rate * (1.18 if oil < 25.0 else 1.0)
+
 func remaining_range() -> float:
-	return fuel / (FUEL_RATE * (1.18 if oil < 25.0 else 1.0))
+	return fuel / _fuel_rate()
+
+func wheel_status(index: int) -> String:
+	return tr("%s · %.0f%% · %.2f бар") % [tr(WHEEL_NAMES[index]),wheel_condition[index],wheel_pressure[index]]
+
+func _wear_wheels(length: float, load_factor: float) -> void:
+	var wear: float = length * vehicle_config.tire_wear_per_m * load_factor * (1.0 + loose_surface*.55)
+	for i in 4:
+		var error := maxf(0.0, absf(wheel_pressure[i]-vehicle_config.tire_pressure_bar)-.05)
+		var amount: float = wear*wheel_load[i]
+		wheel_condition[i] = maxf(0.0,wheel_condition[i]-amount*(1.0+error*.4))
+		wheel_pressure[i] = maxf(0.0,wheel_pressure[i]-amount*.005)
 
 func travel(meters: float, path_length: float = -1.0, advance_time := true) -> float:
 	last_path_length = 0.0
 	var requested := absf(meters) if path_length < 0 else path_length
 	if not is_finite(meters) or not is_finite(requested) or requested <= 0.0:
 		return 0.0
-	var rate := FUEL_RATE * (1.18 if oil < 25.0 else 1.0)
+	var rate := _fuel_rate()
 	var length := minf(requested, fuel / rate)
 	if path_length < 0 and meters < 0:
 		length = minf(length,distance)
@@ -425,8 +602,15 @@ func travel(meters: float, path_length: float = -1.0, advance_time := true) -> f
 		fishing_spot = ""
 	fuel = maxf(0.0, fuel - length * rate)
 	oil = maxf(0.0, oil - length * OIL_RATE)
-	tires = maxf(0.0, tires - length * TIRE_RATE)
-	dirt = minf(100.0, dirt + length * 0.001)
+	var load_factor: float = 1.0 + inventory.cargo_mass()/vehicle_config.mass_kg
+	_wear_wheels(length,load_factor)
+	var deposit := length * lerpf(.001,.0035,loose_surface)
+	var muddy_share := surface_wetness * lerpf(.25,1.0,loose_surface)
+	var buildup := minf(100.0-dirt,deposit)
+	dirt += buildup
+	mud = minf(dirt,mud+buildup*muddy_share)
+	if deposit>buildup:
+		mud = lerpf(mud,100.0*muddy_share,1.0-exp(-(deposit-buildup)/100.0))
 	restedness = maxf(0.0, restedness - length * 0.00035)
 	hydration = maxf(0.0, hydration - length * 0.0009)
 	energy = clampf(energy - length * 0.00055, 0, 100.0 * stamina_factor())
@@ -447,7 +631,7 @@ func event_kind() -> String:
 	var state := local_conditions()
 	if (state.precipitation > 0.1 or state.weather in ["Туман","Суховей","Пыльная буря"]) and (stop + route) % 2 == 0:
 		return "weather"
-	match Road.poi_kind(stop, route):
+	match station_kind():
 		"Гараж", "Заправка": return "breakdown"
 		"Лагерь", "Рыбацкий домик": return "barter"
 	if state.id in [0, 1, 2, 4, 5]:
@@ -455,11 +639,13 @@ func event_kind() -> String:
 	return ""
 
 func event_hint() -> String:
+	var detail := RoadLife.event_hint(self)
+	if not detail.is_empty(): return detail
 	match event_kind():
-		"weather": return "%s. На площадке можно переждать непогоду." % local_conditions().weather
-		"crossing": return "Животные переходят дорогу. Пропусти их у обочины."
-		"barter": return "Путники предлагают канистру бензина в обмен на горячий ужин."
-		"breakdown": return "У водителя сломалась машина. Нужна запчасть или помощь по рации."
+		"weather": return tr("%s. На площадке можно переждать непогоду.") % tr(local_conditions().weather)
+		"crossing": return tr("Животные переходят дорогу. Пропусти их у обочины.")
+		"barter": return tr("Путники предлагают канистру бензина в обмен на горячий ужин.")
+		"breakdown": return tr("У водителя сломалась машина. Нужна запчасть или помощь по рации.")
 	return ""
 
 func _fish_bites_deep() -> bool:
@@ -468,132 +654,132 @@ func _fish_bites_deep() -> bool:
 func _add_event_actions(result: Dictionary) -> void:
 	match event_kind():
 		"breakdown":
+			if RoadLife.abandoned_van(self): return
 			if parts > 0:
-				result.help_driver = "Починить машину попутчика · 1 деталь"
-			result.call_driver = "Вызвать механику подмогу по рации"
+				result.help_driver = tr("Починить машину попутчика · 1 деталь")
+			result.call_driver = tr("Вызвать механику подмогу по рации")
 		"barter":
 			if meals > 0 and fuel < 100.0:
-				result.barter = "Обменять похлёбку на бензин"
-		"crossing": result.yield_herd = "Заглушить двигатель и пропустить животных"
-		"weather": result.shelter = "Укрыться на стоянке на полчаса"
+				result.barter = tr("Обменять похлёбку на бензин")
+		"crossing": result.yield_herd = tr("Заглушить двигатель и пропустить животных")
+		"weather": result.shelter = tr("Укрыться на стоянке на полчаса")
 
-func _add_stop_activities(result: Dictionary) -> void:
+func _add_stop_activities(result: Dictionary, kind: String) -> void:
 	if gathered.has(_stop_key()):
 		return
-	var kind := Road.poi_kind(stop_number(), route)
 	if kind == "Рыбацкий домик":
 		if fishing_spot == _stop_key():
-			result.reel_deep = "Провести блесну у дна"
-			result.reel_surface = "Провести блесну у поверхности"
+			result.reel_deep = tr("Провести блесну у дна")
+			result.reel_surface = tr("Провести блесну у поверхности")
 		else:
-			result.cast_fishing = "Забросить удочку с мостков"
-	elif local_conditions().id in [1, 2, 4]:
-		result.forage = "Собрать съедобные растения"
+			result.cast_fishing = tr("Забросить удочку с мостков")
+	elif Road.RouteGraph.station_biome(route_seed,stop_number()) in [1, 2, 4]:
+		result.forage = tr("Собрать съедобные растения")
 
 func actions() -> Dictionary:
 	var result := {}
 	_add_event_actions(result)
+	RoadLife.add_actions(self,result)
 	if at_stop():
-		var kind := posmod(stop_number() + route, 5)
-		_add_stop_activities(result)
+		var kind := station_kind()
+		_add_stop_activities(result,kind)
 		if not discoveries.has(_stop_key()):
-			result.explore = "Осмотреть стоянку"
+			result.explore = tr("Осмотреть стоянку")
 		if not endless and not arrived and (prival_act.is_empty() or prival_act.cargo):
 			if chapter == PEOPLE.size():
-				result.arrive = "Передать письмо в Северный Фонарь"
+				result.arrive = tr("Передать письмо в Северный Фонарь")
 			elif destination < 0:
-				result.talk = "Поговорить · %s" % PEOPLE[chapter]
+				result.talk = tr("Поговорить · %s") % tr(PEOPLE[chapter])
 			elif PrivalAct.waybill_pending(self):
-				if stop_number() == 1: result.deliver = "Показать сопроводительный лист"
+				if stop_number() == 1: result.deliver = tr("Показать сопроводительный лист")
 			elif stop_number() >= destination:
-				result.deliver = "Завершить поручение"
+				result.deliver = tr("Завершить поручение")
 		if not photos.has(_stop_key()):
-			result.photo = "Снять для альбома"
-		if fuel < 96.0 and coins >= 3 and kind == 4:
-			result.refuel = "Заправить бак · 3 монеты"
+			result.photo = tr("Снять для альбома")
+		if fuel < 96.0 and coins >= 3 and kind in ["Заправка","Гараж"]:
+			result.refuel = tr("Заправить бак · 3 монеты")
 		if not route_choices.has(str(stop_number())):
-			result.branch = "Свернуть на соседнюю дорогу"
-		if coins >= 3 and kind in [0, 1, 3]:
-			result.shop = "Купить продукты и воду · 3 монеты"
-		if coins >= 5 and kind in [0, 4]:
-			result.buy_part = "Купить запчасть · 5 монет"
+			result.branch = tr("Свернуть на соседнюю дорогу")
+		if coins >= 3 and kind in ["Заправка","Лагерь","Рыбацкий домик","Кафе","Ферма"]:
+			result.shop = tr("Купить продукты и воду · 3 монеты")
+		if coins >= 5 and kind in ["Заправка","Гараж"]:
+			result.buy_part = tr("Купить запчасть · 5 монет")
 		if tokens > 0 and badges.size() < BADGES.size():
-			result.badge = "Обменять жетон на значок"
+			result.badge = tr("Обменять жетон на значок")
 		if endless:
 			if parcel_destination < 0 and stop_number() != parcel_origin:
-				result.take_parcel = "Взять почту для путников"
+				result.take_parcel = tr("Взять почту для путников")
 			elif parcel_destination >= 0 and stop_number() >= parcel_destination:
-				result.drop_parcel = "Доставить почту"
+				result.drop_parcel = tr("Доставить почту")
 		if scrap >= 2:
-			result.sell = "Продать лом · 2 ед."
+			result.sell = tr("Продать лом · 2 ед.")
 		if pet.is_empty() and stop_number() > 0 and food > 0:
-			result.adopt = "Угостить спутника и взять с собой"
+			result.adopt = tr("Угостить спутника и взять с собой")
 		if coins >= 2:
-			result.paint = "Перекрасить кузов · 2 монеты"
+			result.paint = tr("Перекрасить кузов · 2 монеты")
 	if _at_camp():
 		if interior_level >= 2 and water > 0 and energy < 100.0:
-			result.tea = "Заварить мятный чай · 1 вода"
+			result.tea = tr("Заварить мятный чай · 1 вода")
 		if interior_level < 3 and scrap >= 2 and coins >= 4:
-			result.interior = "Обустроить салон · %s (2 лома, 4 монеты)" % INTERIOR[interior_level + 1]
+			result.interior = tr("Обустроить салон · %s (2 лома, 4 монеты)") % tr(INTERIOR[interior_level + 1])
 		if not workshop and scrap >= 3:
-			result.workshop = "Построить верстак · 3 лома"
+			result.workshop = tr("Построить верстак · 3 лома")
 		if not garden and water >= 1 and food >= 1:
-			result.garden = "Посадить картофель"
+			result.garden = tr("Посадить картофель")
 		if garden and elapsed >= harvest_at:
-			result.harvest = "Собрать картофель"
+			result.harvest = tr("Собрать картофель")
 	elif at_stop():
-		result.camp = "Перенести постоянный лагерь"
-	result.rest = "Отдохнуть у костра"
+		result.camp = tr("Перенести постоянный лагерь")
+	if not inventory.carrying_fuel(): result.rest = tr("Отдохнуть у костра")
 	if water > 0 and hydration < 95.0:
-		result.drink = "Напиться из фляги · 1 вода"
-	if food > 0 and water > 0:
-		result.cook = "Сварить похлёбку"
+		result.drink = tr("Напиться из фляги · 1 вода")
+	if food > 0 and water > 0 and not inventory.carrying_fuel() and inventory.cooking.is_empty():
+		result.cook = tr("Сварить похлёбку")
 	if meals > 0 and (satiety < 100.0 or energy < 100.0 * stamina_factor()):
-		result.eat = "Съесть похлёбку"
+		result.eat = tr("Съесть похлёбку")
 	if scrap >= 2 or (scrap >= 1 and workshop and _at_camp()):
-		result.craft = "Собрать запчасть"
-	if parts > 0 and (oil < 95.0 or tires < 95.0):
-		result.service = "Обслужить масло и шины · 1 деталь"
+		result.craft = tr("Собрать запчасть")
+	if parts > 0 and (oil < 95.0 or tires < 95.0 or tire_pressure < vehicle_config.tire_pressure_bar-.05 or wheel_pressure.max() > vehicle_config.tire_pressure_bar+.05):
+		result.service = tr("Обслужить масло и шины · 1 деталь")
 	if parts > 0:
 		for kind: String in TIRE_NAMES:
-			if kind != tire_type:
-				result["tires_" + kind] = "Установить %s шины · 1 деталь" % TIRE_NAMES[kind]
-	if water > 0 and dirt >= 5.0:
-		result.wash = "Вымыть машину · 1 вода"
+			if kind != tire_type and kind in vehicle_config.tire_types:
+				result["tires_" + kind] = tr("Установить %s шины · 1 деталь") % tr(TIRE_NAMES[kind])
 	if not pet.is_empty() and food > 0 and pet_energy < 90.0:
-		result.feed = "Покормить спутника"
+		result.feed = tr("Покормить спутника")
 	if not records.is_empty():
-		result.music = "Переключить CD"
+		result.music = tr("Переключить CD")
 	if vehicle_stranded or fuel < 15.0 or energy < 10.0:
-		result.rescue = "Вызвать помощь до лагеря"
+		result.rescue = tr("Вызвать помощь до лагеря")
 	return result
 
 func act(action: String) -> String:
 	if not actions().has(action):
-		return "Сейчас это действие недоступно."
-	if current_stop_id.begins_with("event:") and action in ["help_driver","call_driver","barter","yield_herd"]:
-		record_stop_visit(current_stop_id)
+		return tr("Сейчас это действие недоступно.")
+	if action.begins_with("life_"): return RoadLife.perform(self,action)
+	if current_stop_id.begins_with("event:") and action in RoadLife.ALTERNATIVES:
+		RoadLife.record_alternative(self,action)
 	match action:
 		"help_driver", "call_driver":
 			events_done[_stop_key()] = "breakdown"
 			reputation += 1
 			if action == "call_driver":
 				_advance_clock(0.5)
-				return "Механик отозвался по рации. Пока ждали, водитель рассказал о дороге. Доверие +1."
+				return tr("Механик отозвался по рации. Пока ждали, водитель рассказал о дороге. Доверие +1.")
 			parts -= 1
 			coins += 6
-			return "Мотор ожил. Водитель оставил шесть монет и записал твой позывной."
+			return tr("Мотор ожил. Водитель оставил шесть монет и записал твой позывной.")
 		"barter":
 			events_done[_stop_key()] = "barter"
 			meals -= 1
 			var top_up := minf(100.0 - fuel, 25.0)
 			fuel += top_up
-			return "Ужин согрел путников. В бак добавлено %.0f%% топлива." % top_up
+			return tr("Ужин согрел путников. В бак добавлено %.0f%% топлива.") % top_up
 		"yield_herd":
 			events_done[_stop_key()] = "crossing"
 			_advance_clock(0.15)
 			energy = minf(100.0 * stamina_factor(), energy + 8.0)
-			return "Последний хвост скрылся в траве. Ты отдохнул в тишине, дорога свободна."
+			return tr("Последний хвост скрылся в траве. Ты отдохнул в тишине, дорога свободна.")
 		"shelter":
 			var collecting_rain: bool = local_conditions().precipitation > 0.1 and local_conditions().temperature_c > 0
 			events_done[_stop_key()] = "weather"
@@ -602,8 +788,8 @@ func act(action: String) -> String:
 			if collecting_rain:
 				water += 1
 				dirt = maxf(0.0, dirt - 15.0)
-				return "Переждал под навесом, набрал дождевой воды. С кузова смыло пыль."
-			return "Ты отдохнул под навесом. Водитель впереди показывает безопасный выезд."
+				return tr("Переждал под навесом, набрал дождевой воды. С кузова смыло пыль.")
+			return tr("Ты отдохнул под навесом. Водитель впереди показывает безопасный выезд.")
 		"cast_fishing":
 			fishing_spot = _stop_key()
 			_advance_clock(0.1)
@@ -612,19 +798,19 @@ func act(action: String) -> String:
 			fishing_spot = ""
 			_advance_clock(0.1)
 			if (action == "reel_deep") != _fish_bites_deep():
-				return "Блесна прошла мимо. Можно забросить ещё раз."
+				return tr("Блесна прошла мимо. Можно забросить ещё раз.")
 			gathered[_stop_key()] = true
 			food += 2
-			return "Две рыбы в садке. Их хватит на две порции похлёбки."
+			return tr("Две рыбы в садке. Их хватит на две порции похлёбки.")
 		"forage":
 			gathered[_stop_key()] = true
 			food += 1
 			_advance_clock(0.2)
-			return "В корзине порция съедобных растений для походной кухни."
+			return tr("В корзине порция съедобных растений для походной кухни.")
 		"drink":
 			water -= 1
 			hydration = minf(100.0, hydration + 50.0)
-			return "Прохладная вода освежила в дороге."
+			return tr("Прохладная вода освежила в дороге.")
 		"explore":
 			discoveries[_stop_key()] = true
 			scrap += 2
@@ -635,94 +821,94 @@ func act(action: String) -> String:
 			var disc: String = RECORDS[posmod(stop_number() + route * 3, RECORDS.size())]
 			if disc not in records:
 				records.append(disc)
-				return "В ящике нашлись лом, продукты, вода и диск «%s»." % disc
-			return "Из старого ящика удалось достать лом, продукты и воду."
+				return tr("В ящике нашлись лом, продукты, вода и диск «%s».") % tr(disc)
+			return tr("Из старого ящика удалось достать лом, продукты и воду.")
 		"talk":
 			destination = stop_number() + 1
-			return "%s: «%s»" % [PEOPLE[chapter], REQUESTS[chapter]]
+			return "%s: «%s»" % [tr(PEOPLE[chapter]), tr(REQUESTS[chapter])]
 		"deliver":
 			var waybill := PrivalAct.waybill_pending(self)
 			match chapter:
 				1:
 					if parts == 0:
-						return "Механик ждёт одну запчасть. Её можно сделать из лома."
+						return tr("Механик ждёт одну запчасть. Её можно сделать из лома.")
 					parts -= 1
 				2:
 					if not photos.has(_stop_key()):
-						return "Сначала сделай здесь снимок для Аси."
+						return tr("Сначала сделай здесь снимок для Аси.")
 				3:
 					if meals == 0:
-						return "Сначала приготовь похлёбку у костра."
+						return tr("Сначала приготовь похлёбку у костра.")
 					meals -= 1
 			coins += 6
 			tokens += 1
 			reputation += 1
 			chapter += 1
 			destination = -1
-			if waybill: return "Дежурный поставил штамп на сопроводительном листе Веры. Ящик остаётся у тебя. В путевой кассе выдали 6 монет и жетон."
-			return "В дневнике — %s. За помощь тебе дали 6 монет и жетон." % MEMORIES[chapter - 1]
+			if waybill: return tr("Дежурный поставил штамп на сопроводительном листе Веры. Ящик остаётся у тебя. В путевой кассе выдали 6 монет и жетон.")
+			return tr("В дневнике — %s. За помощь тебе дали 6 монет и жетон.") % tr(MEMORIES[chapter - 1])
 		"arrive":
 			arrived = true
 			endless = true
-			return "Северный Фонарь отвечает: «Мы тоже помним». Письмо доставлено. Впереди свободная дорога."
+			return tr("Северный Фонарь отвечает: «Мы тоже помним». Письмо доставлено. Впереди свободная дорога.")
 		"photo":
 			photos[_stop_key()] = true
-			return "В альбом добавлена отметка стоянки №%d." % stop_number()
+			return tr("В альбом добавлена отметка стоянки №%d.") % stop_number()
 		"branch":
 			fishing_spot = ""
 			route = 1 - route
 			route_choices[str(stop_number())] = route
-			return "На карте отмечен поворот. Следующий участок — по другой дороге."
+			return tr("На карте отмечен поворот. Следующий участок — по другой дороге.")
 		"refuel":
 			coins -= 3
 			fuel = minf(100.0, fuel + 50.0)
-			return "Бак пополнен."
+			return tr("Бак пополнен.")
 		"shop":
 			coins -= 3
 			food += 2
 			water += 2
-			return "В рюкзак добавлены две порции продуктов и две бутылки воды."
+			return tr("В рюкзак добавлены две порции продуктов и две бутылки воды.")
 		"buy_part":
 			coins -= 5
 			parts += 1
-			return "Механик передал запасную деталь."
+			return tr("Механик передал запасную деталь.")
 		"badge":
 			tokens -= 1
-			var badge: String = BADGES[badges.size()]
+			var badge: String = BADGES[BADGES.find_custom(func(pin): return pin not in badges)]
 			badges.append(badge)
-			return "На странице коллекций новый значок «%s»." % badge
+			return tr("На странице коллекций новый значок «%s».") % tr(badge)
 		"take_parcel":
 			parcel_origin = stop_number()
 			parcel_destination = parcel_origin + 2
-			return "Посылка в рюкзаке. Получатель ждёт со стоянки №%d." % parcel_destination
+			return tr("Посылка в рюкзаке. Получатель ждёт со стоянки №%d.") % parcel_destination
 		"drop_parcel":
 			parcel_origin = stop_number()
 			parcel_destination = -1
 			coins += 5
 			tokens += 1
 			reputation += 1
-			return "Почта доставлена. Получено 5 монет и памятный жетон."
+			return tr("Почта доставлена. Получено 5 монет и памятный жетон.")
 		"sell":
 			scrap -= 2
 			coins += 4
-			return "Торговец оставил четыре монеты."
+			return tr("Торговец оставил четыре монеты.")
 		"adopt":
 			food -= 1
 			pet = "Белая лайка" if stop_number() % 2 else "Чёрный кот"
 			pet_energy = 100.0
-			return "%s устраивается рядом. Сытый спутник помогает искать вещи." % pet
+			return tr("%s устраивается рядом. Сытый спутник помогает искать вещи.") % tr(pet)
 		"feed":
 			food -= 1
 			pet_energy = 100.0
-			return "Миска пуста. Спутник довольно жмурится."
+			return tr("Миска пуста. Спутник довольно жмурится.")
 		"paint":
 			coins -= 2
 			paint_index = (paint_index + 1) % PAINT.size()
-			return "Цвет машины — %s." % PAINT[paint_index]
+			return tr("Цвет машины — %s.") % tr(PAINT[paint_index])
 		"camp":
 			camp_distance = stop_number() * STOP
 			camp_route = route
-			return "Лагерь перенесён. Сюда приедет помощь по рации."
+			return tr("Лагерь перенесён. Сюда приедет помощь по рации.")
 		"rest":
 			# Direct simulation callers use the same physical profile as the E confirmation.
 			var offer := sleep_preview("ground")
@@ -733,59 +919,55 @@ func act(action: String) -> String:
 			water -= 1
 			meals += 1
 			_advance_clock(0.3)
-			return "Картофельная похлёбка готова и убрана в термос."
+			return tr("Картофельная похлёбка готова и убрана в термос.")
 		"eat":
-			meals -= 1
-			satiety = minf(100.0, satiety + 45.0)
-			energy = minf(100.0 * stamina_factor(), energy + (50.0 if interior_level >= 1 else 40.0))
-			return "Горячая еда вернула силы."
+			ItemActions.eat(self,inventory.first("meals"))
+			return tr("Горячая еда вернула силы.")
 		"craft":
 			scrap -= 1 if workshop and _at_camp() else 2
 			parts += 1
-			return "Запасная деталь готова."
+			return tr("Запасная деталь готова.")
 		"service":
 			parts -= 1
 			oil = 100.0
 			tires = 100.0
-			return "Масло заменено, шины подкачаны."
-		"tires_summer", "tires_winter", "tires_offroad":
+			tire_pressure = vehicle_config.tire_pressure_bar
+			return tr("Масло заменено, шины подкачаны.")
+		"tires_summer", "tires_winter", "tires_offroad", "tires_studded", "tires_allseason":
 			tire_type = action.trim_prefix("tires_")
 			parts -= 1
 			tires = 100.0
-			return "Установлены %s шины." % TIRE_NAMES[tire_type]
-		"wash":
-			water -= 1
-			dirt = 0.0
-			return "Кузов и стёкла снова чистые."
+			tire_pressure = vehicle_config.tire_pressure_bar
+			return tr("Установлены %s шины.") % tr(TIRE_NAMES[tire_type])
 		"workshop":
 			scrap -= 3
 			workshop = true
-			return "Верстак готов. В лагере на деталь уходит вдвое меньше лома."
+			return tr("Верстак готов. В лагере на деталь уходит вдвое меньше лома.")
 		"interior":
 			scrap -= 2
 			coins -= 4
 			interior_level += 1
-			return ["Похлёбка из термоса теперь восстанавливает больше сил.", "Мята на приборной панели. В лагере теперь можно заварить чай.", "Под гирляндой спутник отдыхает вместе с тобой."][interior_level - 1]
+			return [tr("Похлёбка из термоса теперь восстанавливает больше сил."), tr("Мята на приборной панели. В лагере теперь можно заварить чай."), tr("Под гирляндой спутник отдыхает вместе с тобой.")][interior_level - 1]
 		"tea":
 			water -= 1
 			_advance_clock(0.1)
 			hydration = minf(100.0, hydration + 20.0)
 			energy = minf(100.0 * stamina_factor(), energy + 25.0)
-			return "Свежая мята согрела чай. Восстановлено до 25 сил."
+			return tr("Свежая мята согрела чай. Восстановлено до 25 сил.")
 		"garden":
 			water -= 1
 			food -= 1
 			garden = true
 			harvest_at = elapsed + 8.0
-			return "Через восемь игровых часов можно будет собрать картофель."
+			return tr("Через восемь игровых часов можно будет собрать картофель.")
 		"harvest":
 			food += 3
 			harvest_at = elapsed + 8.0
-			return "Три порции картофеля убраны в запас."
+			return tr("Три порции картофеля убраны в запас.")
 		"music":
 			var next := records.find(music) + 1
 			music = str(records[next]) if next < records.size() else ""
-			return "Плеер выключен." if music.is_empty() else "В плеере — «%s»." % music
+			return tr("Плеер выключен.") if music.is_empty() else tr("В плеере — «%s».") % tr(music)
 		"rescue":
 			fishing_spot = ""
 			distance = camp_distance
@@ -796,45 +978,46 @@ func act(action: String) -> String:
 			energy = 75.0
 			hydration = maxf(hydration, 60.0)
 			_advance_clock(2.0)
-			return "Попутчик довёз машину до лагеря и оставил полбака. Часть груза ушла на дорогу."
+			return tr("Попутчик довёз машину до лагеря и оставил полбака. Часть груза ушла на дорогу.")
 	return ""
 
 func status_text() -> String:
-	return "Бак %d%%   Масло %d%%   Шины %d%%   Силы %d%%" % [roundi(fuel), roundi(oil), roundi(tires), roundi(energy)]
+	return tr("Бак %d%%   Масло %d%%   Шины %d%%   Силы %d%%") % [roundi(fuel), roundi(oil), roundi(tires), roundi(energy)]
 
 func _fishing_clue() -> String:
-	return "Леска дрожит у самого дна." if _fish_bites_deep() else "На поверхности идут круги."
+	return tr("Леска дрожит у самого дна.") if _fish_bites_deep() else tr("На поверхности идут круги.")
 
 func journal_text() -> String:
-	var objective := "Свободная дорога" if endless else "Доставить письмо в Северный Фонарь"
+	var objective := tr("Свободная дорога") if endless else tr("Доставить письмо в Северный Фонарь")
 	if destination >= 0:
-		objective = "%s · стоянка №%d и дальше\n%s" % [PEOPLE[chapter], destination, REQUESTS[chapter]]
+		objective = tr("%s · стоянка №%d и дальше\n%s") % [tr(PEOPLE[chapter]), destination, tr(REQUESTS[chapter])]
 	elif not endless and chapter < PEOPLE.size():
-		objective += "\nНайти собеседника на стоянке: %s." % PEOPLE[chapter]
+		objective += tr("\nНайти собеседника на стоянке: %s.") % tr(PEOPLE[chapter])
 	if not prival_act.is_empty():
 		var entry := PrivalAct.journal(self)
 		objective = entry + "\n\n" + objective if prival_act.cargo and not PrivalAct.waybill_pending(self) else entry
 	if parcel_destination >= 0:
-		objective += "\nПосылка: передать на стоянке №%d или дальше." % parcel_destination
+		objective += tr("\nПосылка: передать на стоянке №%d или дальше.") % parcel_destination
 	var roadside := event_hint()
 	if camp_stories.has(active_camp_id):
-		objective += "\nНина, лагерь у развилки · " + camp_dialogue()
+		objective += tr("\nНина, лагерь у развилки · ") + camp_dialogue()
 	if not roadside.is_empty():
 		objective += "\n" + roadside
 	if fishing_spot == _stop_key():
 		objective += "\n" + _fishing_clue()
 	if hydration < 35.0:
-		objective += "\nПора попить из фляги."
+		objective += tr("\nПора попить из фляги.")
 	var notes := PackedStringArray()
 	for i in chapter:
-		notes.append("%s — %s" % [PEOPLE[i], MEMORIES[i]])
+		notes.append("%s — %s" % [tr(PEOPLE[i]), tr(MEMORIES[i])])
 	for id: String in stop_visits:
 		var title: String = {"lodge":"Дом дорожника", "lookout":"Метеопост", "camp":"Лагерь радистки"}.get(id.get_slice(":",0), "")
+		if id.begins_with("lodge:"): title = PlaceNames.local_kind(id)
 		if id.begins_with("event:"): title = Road.RouteGraph.ENCOUNTERS.get(id.get_slice(":",1), "")
-		if not title.is_empty(): notes.append("%s · визитов: %d" % [title, int(stop_visits[id])])
+		if not title.is_empty(): notes.append(tr("%s · визитов: %d") % [tr(title), int(stop_visits[id])])
 	if not notes.is_empty():
-		objective += "\n\nДорожные записи\n" + "\n".join(notes)
-	return "%s\n\nМонеты %d · Жетоны %d · Доверие %d\nЛом %d · Детали %d · Еда %d · Вода %d · Похлёбка %d\nЛагерь %.2f км · Снимки %d · Диски %d\nСалон: %s · Спутник: %s" % [objective, coins, tokens, reputation, scrap, parts, food, water, meals, camp_distance / 1000.0, photos.size(), records.size(), INTERIOR[interior_level], "пока один" if pet.is_empty() else pet]
+		objective += tr("\n\nДорожные записи\n") + "\n".join(notes)
+	return tr("%s\n\nМонеты %d · Жетоны %d · Доверие %d\nЛом %d · Детали %d · Еда %d · Вода %d · Похлёбка %d\nЛагерь %.2f км · Снимки %d · Диски %d\nСалон: %s · Спутник: %s") % [objective, coins, tokens, reputation, scrap, parts, food, water, meals, camp_distance / 1000.0, photos.size(), records.size(), tr(INTERIOR[interior_level]), tr("пока один") if pet.is_empty() else tr(pet)] + RoadLife.notes(self)
 
 func _collection_size(category: String) -> int:
 	match category:
@@ -850,52 +1033,81 @@ func collection_pages(category: String) -> int:
 func collection_text(category: String, page: int = 0) -> String:
 	var total := _collection_size(category)
 	if total == 0:
-		return "Пока нет записей."
+		return tr("Пока нет записей.")
 	var start := clampi(page, 0, collection_pages(category) - 1) * PAGE_SIZE
 	var lines := PackedStringArray()
 	var locations: Array = photos.keys() if category == "photos" else []
 	for i in range(start, mini(start + PAGE_SIZE, total)):
 		match category:
-			"records": lines.append("♫  %s" % records[i])
-			"badges": lines.append("◇  %s" % badges[i])
-			"memories": lines.append("%s — %s" % [PEOPLE[i], MEMORIES[i]])
+			"records": lines.append("♫  %s" % tr(records[i]))
+			"badges": lines.append("◇  %s" % tr(badges[i]))
+			"memories": lines.append("%s — %s" % [tr(PEOPLE[i]), tr(MEMORIES[i])])
 			"photos":
 				var place := str(locations[i]).split("/")
 				if place.size() == 2:
-					lines.append("Стоянка №%s · %.2f км · дорога %d" % [place[1], place[1].to_int() * STOP / 1000.0, place[0].to_int() + 1])
+					lines.append(tr("Стоянка №%s · %.2f км · дорога %d") % [place[1], place[1].to_int() * STOP / 1000.0, place[0].to_int() + 1])
 	return "\n".join(lines)
 
-func save_game(path: String = PERSIST_PATH) -> bool:
-	var state := {"field_kit":field_snapshot(),"needs":needs_snapshot(),"prival_act":prival_act}
-	for field in SAVE_FIELDS + NEW_FIELDS + ACTIVITY_FIELDS + CARGO_FIELDS + ROUTE_FIELDS:
-		state[field] = get(field)
-	var file := FileAccess.open(path + ".tmp", FileAccess.WRITE)
-	if file == null:
-		return false
-	file.store_string(JSON.stringify(state))
-	file.flush()
-	var error := file.get_error()
-	file.close()
-	if error != OK:
-		return false
-	var backup := path + ".bak"
-	if FileAccess.file_exists(path):
-		if DirAccess.rename_absolute(path, backup) != OK:
-			return false
-	if DirAccess.rename_absolute(path + ".tmp", path) == OK:
+func finish_save(wait := true) -> bool:
+	if not _pending_save: return true
+	if not wait and not WorkerThreadPool.is_task_completed(_pending_save.task): return true
+	WorkerThreadPool.wait_for_task_completion(_pending_save.task)
+	var job := _pending_save
+	_pending_save = null
+	if job.succeeded and job.preserve_backup: _recovered_path = ""
+	return job.succeeded
+
+func save_game(path: String = PERSIST_PATH, background := false) -> bool:
+	finish_save()
+	var state := {"field_kit":field_snapshot(false),"needs":needs_snapshot(),"prival_act":prival_act,
+		"vehicle_id":vehicle_id,"appearance":appearance,"tire_pressure":tire_pressure,
+		"wheel_condition":wheel_condition,"wheel_pressure":wheel_pressure,"mud":mud,
+		"roadside_state":roadside_state,"inventory":inventory.snapshot(true),"legacy_stations":legacy_stations}
+	for field in SAVE_FIELDS + NEW_FIELDS + ACTIVITY_FIELDS + ROUTE_FIELDS:
+		if field not in Inventory.STOCK and field != "found_items": state[field] = get(field)
+	var job := SaveJob.new(path,_recovered_path == path)
+	if background:
+		job.submit(state)
+		_pending_save = job
 		return true
-	if FileAccess.file_exists(backup):
-		DirAccess.rename_absolute(backup, path)
-	return false
+	job.write(state)
+	if job.succeeded and job.preserve_backup: _recovered_path = ""
+	return job.succeeded
 
 func load_game(path: String = PERSIST_PATH) -> bool:
+	finish_save()
 	for candidate in [path, path + ".bak"]:
 		if not FileAccess.file_exists(candidate):
 			continue
 		var data = JSON.parse_string(FileAccess.get_file_as_string(candidate))
-		if _valid_save(data):
+		if data is Dictionary and not StopMemory.expand(data): continue
+		var loaded := Inventory.new()
+		if _valid_save(data,loaded):
+			_recovered_path = path if candidate != path else ""
+			inventory = loaded
+			vehicle_id = data.get("vehicle_id","wagon")
+			appearance = data.get("appearance",{"body":0,"face":0,"skin":0,"hair":0})
+			for key in appearance: appearance[key] = int(appearance[key])
+			tire_pressure = data.get("tire_pressure",vehicle_config.tire_pressure_bar)
+			wheel_load.fill(1.0)
+			loose_surface = 0.0
+			surface_wetness = 0.0
+			roadside_state = data.get("roadside_state",{})
+			item_feedback = ""
+			item_animation = ""
+			drive_speed = 0.0
+			if data.save_version < 3:
+				for id in Inventory.KITCHEN: inventory.add(id,1,"kit")
+				for id in Inventory.STOCK: inventory.set_count(id,int(data[id]))
+				found_items = data.get("found_items",{})
+				inventory.set_fuel_percent("hand",float(data.get("held_fuel",0)))
+				inventory.set_fuel_percent("trunk",float(data.get("trunk_fuel",0)))
 			for field in SAVE_FIELDS:
-				set(field, data[field])
+				if field not in Inventory.STOCK: set(field,data[field])
+			mud = data.get("mud",0.0)
+			if data.has("wheel_condition"):
+				wheel_condition = data.wheel_condition
+				wheel_pressure = data.wheel_pressure
 			# Early prototype saves predate camp furnishings and postal contracts.
 			interior_level = int(data.get("interior_level", 0))
 			parcel_origin = int(data.get("parcel_origin", -1))
@@ -903,10 +1115,7 @@ func load_game(path: String = PERSIST_PATH) -> bool:
 			events_done = data.get("events_done", {})
 			gathered = data.get("gathered", {})
 			stop_changes = data.get("stop_changes", {})
-			found_items = data.get("found_items", {})
 			fishing_spot = data.get("fishing_spot", "")
-			for field in CARGO_FIELDS:
-				set(field, float(data.get(field, 0)))
 			route_seed = int(data.get("route_seed", 107))
 			tire_type = data.get("tire_type", "summer")
 			observer_xz = Vector2.INF
@@ -924,7 +1133,9 @@ func load_game(path: String = PERSIST_PATH) -> bool:
 				car_x *= Road.RouteGraph.LAYOUT_SCALE
 				if not route_pose.is_empty():
 					route_pose.arc_m *= Road.RouteGraph.LAYOUT_SCALE
-				save_version = 2
+
+			legacy_stations = data.legacy_stations if data.has("legacy_stations") else StopMemory.legacy_stations(self)
+			save_version = 3
 			current_stop_id = ""
 			hydration = data.get("hydration", 100.0)
 			var saved_needs: Dictionary = data.get("needs", {})
@@ -954,15 +1165,47 @@ func load_game(path: String = PERSIST_PATH) -> bool:
 			return true
 	return false
 
-func _valid_save(data: Variant) -> bool:
-	if not data is Dictionary or (data.get("save_version") != 1 and data.get("save_version") != 2):
-		return false
+func _valid_appearance(value: Variant) -> bool:
+	if not value is Dictionary or value.size() != 4: return false
+	for field in ["body","face","skin","hair"]:
+		if not Inventory.Stack.number(value.get(field),0,7 if field == "face" else 5,true): return false
+	return true
+
+func _valid_save(data: Variant, candidate: Inventory = Inventory.new()) -> bool:
+	if not data is Dictionary or not Inventory.Stack.number(data.get("save_version"),1,3,true): return false
+	if not VehicleModel.available().has(data.get("vehicle_id","wagon")): return false
+	if not Inventory.Stack.number(data.get("tire_pressure",2.2),0,5): return false
+	if data.has("wheel_condition") or data.has("wheel_pressure"):
+		for key in ["wheel_condition","wheel_pressure"]:
+			if not data.get(key) is Array or data[key].size()!=4: return false
+			for value in data[key]:
+				if not Inventory.Stack.number(value,0,100 if key=="wheel_condition" else 5): return false
+	if not RoadLife.valid_state(data.get("roadside_state",{})): return false
+	if not StopMemory.valid_legacy_stations(data.get("legacy_stations",{})): return false
+	if data.has("appearance") and not _valid_appearance(data.appearance): return false
+	if data.save_version == 3:
+		var config := load("res://scripts/vehicle/%s.tres" % data.get("vehicle_id","wagon"))
+		candidate.configure(config)
+		if not data.get("badges") is Array: return false
+		var unlocked: Array = data.badges.map(func(pin): return BADGES.find(pin))
+		if not candidate.restore(data.get("inventory"),true,unlocked): return false
+		if candidate.cooking.get("station") == "stove" and not config.has_stove: return false
+		if not candidate.cooking.is_empty() and (not Inventory.Stack.number(data.get("elapsed"),0,1e9) or candidate.cooking.started > data.elapsed): return false
+		for id in Inventory.STOCK:
+			if data.has(id) and candidate.amount(id) != data[id]: return false
+	else:
+		for id in Inventory.STOCK:
+			if not Inventory.Stack.number(data.get(id),0,4096,true): return false
 	if not TIRE_NAMES.has(data.get("tire_type","summer")): return false
 	if data.has("needs") and not _valid_needs(data.needs): return false
 	if not PrivalAct.valid_state(data.get("prival_act", {})): return false
 	if not StopMemory.valid_changes(data.get("stop_changes", {})) or not StopMemory.valid_inventory(data.get("found_items", {})): return false
-	if data.has("field_kit") and not _valid_field_snapshot(data.field_kit): return false
+	if not Inventory.Stack.number(data.get("elapsed"),0,1e9): return false
+	for entry in data.get("stop_changes",{}).values():
+		if entry.get("left",0) > data.elapsed: return false
+	if data.has("field_kit") and (not _valid_field_snapshot(data.field_kit) or data.field_kit.has("inventory")): return false
 	for field in SAVE_FIELDS:
+		if field in Inventory.STOCK: continue
 		if not data.has(field):
 			return false
 		var value = data[field]
@@ -977,7 +1220,8 @@ func _valid_save(data: Variant) -> bool:
 	for field in ["fuel", "oil", "tires", "energy", "dirt", "pet_energy"]:
 		if data[field] < 0 or data[field] > 100:
 			return false
-	for field in ["distance", "camp_distance", "elapsed", "harvest_at", "food", "water", "scrap", "parts", "meals", "coins", "tokens", "reputation"]:
+	if not Inventory.Stack.number(data.get("mud",0.0),0,data.dirt): return false
+	for field in ["distance", "camp_distance", "elapsed", "harvest_at", "coins", "tokens", "reputation"]:
 		if data[field] < 0:
 			return false
 	if data.hour < 0 or data.hour >= 24 or data.route < 0 or data.route > 1 or data.camp_route < 0 or data.camp_route > 1:
@@ -986,12 +1230,11 @@ func _valid_save(data: Variant) -> bool:
 		return false
 	if data.destination < -1 or (data.destination >= 0 and data.chapter == PEOPLE.size()):
 		return false
+	if data.records.size() > RECORDS.size() or data.badges.size() > BADGES.size(): return false
 	for disc in data.records:
-		if disc not in RECORDS:
-			return false
+		if disc not in RECORDS or data.records.count(disc) > 1: return false
 	for badge in data.badges:
-		if badge not in BADGES:
-			return false
+		if badge not in BADGES or data.badges.count(badge) > 1: return false
 	for key in NEW_FIELDS:
 		if data.has(key) and (typeof(data[key]) not in [TYPE_FLOAT, TYPE_INT] or data[key] != floor(data[key])):
 			return false
@@ -1039,6 +1282,7 @@ func _valid_save(data: Variant) -> bool:
 			return false
 	for field in ["route_seed", "car_x", "car_heading"]:
 		var number = data.get(field, 0)
+		if field == "route_seed" and not Inventory.Stack.number(number,-2147483648,2147483647,true): return false
 		if typeof(number) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(number):
 			return false
 	var hydration_value = data.get("hydration", 100.0)

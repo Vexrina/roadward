@@ -1,0 +1,331 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="Ivory"]
+albedo_color = Color(0.875, 0.824, 0.69, 1)
+
+[sub_resource type="StandardMaterial3D" id="Stripe"]
+albedo_color = Color(0.776, 0.38, 0.243, 1)
+
+[sub_resource type="StandardMaterial3D" id="Rubber"]
+albedo_color = Color(0.188, 0.227, 0.224, 1)
+
+[sub_resource type="StandardMaterial3D" id="Metal"]
+albedo_color = Color(0.592, 0.647, 0.608, 1)
+
+[sub_resource type="StandardMaterial3D" id="Paint"]
+albedo_color = Color(0.384, 0.561, 0.518, 1)
+
+[sub_resource type="StandardMaterial3D" id="Glass"]
+transparency = 1
+albedo_color = Color(0.286, 0.376, 0.369, 0.26)
+
+[sub_resource type="StandardMaterial3D" id="Lamp"]
+albedo_color = Color(1.0, 0.914, 0.659, 1)
+
+[sub_resource type="StandardMaterial3D" id="Tail"]
+albedo_color = Color(0.682, 0.267, 0.224, 1)
+
+[sub_resource type="BoxMesh" id="Box"]
+size = Vector3(1, 1, 1)
+
+[node name="Camper" type="Node3D"]
+
+[node name="Hood" type="Node3D" parent="."]
+position = Vector3(0, 1.08, -1.1)
+
+[node name="PaintHood" type="MeshInstance3D" parent="Hood"]
+position = Vector3(0, 0, -0.48)
+scale = Vector3(1.89, 0.12, 0.98)
+mesh = SubResource("Box")
+material_override = SubResource("Paint")
+
+[node name="Base" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.55, 0)
+scale = Vector3(1.84, 0.33, 3.98)
+mesh = SubResource("Box")
+material_override = SubResource("Rubber")
+
+[node name="PaintNose" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.83, -1.55)
+scale = Vector3(1.81, 0.51, 1.04)
+mesh = SubResource("Box")
+material_override = SubResource("Paint")
+
+[node name="PaintRear" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.83, 1.8)
+scale = Vector3(1.81, 0.51, 0.54)
+mesh = SubResource("Box")
+material_override = SubResource("Paint")
+
+[node name="Grille" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.88, -2.085)
+scale = Vector3(0.77, 0.18, 0.04)
+mesh = SubResource("Box")
+material_override = SubResource("Rubber")
+
+[node name="CargoTray" type="MeshInstance3D" parent="."]
+position = Vector3(0, 1.16, 1.89)
+scale = Vector3(1.47, 0.06, 0.46)
+mesh = SubResource("Box")
+material_override = SubResource("Rubber")
+
+[node name="Hatch" type="MeshInstance3D" parent="."]
+position = Vector3(0, 1.22, 1.9)
+scale = Vector3(1.63, 0.09, 0.55)
+mesh = SubResource("Box")
+material_override = SubResource("Paint")
+
+[node name="PaintLip" type="MeshInstance3D" parent="."]
+position = Vector3(0, 1.09, 2)
+scale = Vector3(1.92, 0.14, 0.14)
+mesh = SubResource("Box")
+material_override = SubResource("Paint")
+
+[node name="Body" type="MeshInstance3D" parent="."]
+position = Vector3(0, 2.025, 0.49)
+scale = Vector3(1.87, 0.39, 3.18)
+mesh = SubResource("Box")
+material_override = SubResource("Ivory")
+
+[node name="Roof" type="MeshInstance3D" parent="."]
+position = Vector3(0, 2.29, 0.49)
+scale = Vector3(1.93, 0.15, 3.25)
+mesh = SubResource("Box")
+material_override = SubResource("Ivory")
+
+[node name="RoofVent" type="MeshInstance3D" parent="."]
+position = Vector3(0, 2.405, 1.75)
+scale = Vector3(0.84, 0.08, 0.45)
+mesh = SubResource("Box")
+material_override = SubResource("Rubber")
+
+[node name="WindowFront" type="MeshInstance3D" parent="."]
+position = Vector3(0, 1.48, -1.13)
+rotation = Vector3(0.16, 0, 0)
+scale = Vector3(1.74, 0.77, 0.06)
+mesh = SubResource("Box")
+material_override = SubResource("Glass")
+
+[node name="WindowBack" type="MeshInstance3D" parent="."]
+position = Vector3(0, 1.55, 2.06)
+scale = Vector3(1.65, 0.58, 0.04)
+mesh = SubResource("Box")
+material_override = SubResource("Glass")
+
+[node name="BumperFront" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.58, -2.12)
+scale = Vector3(1.98, 0.14, 0.13)
+mesh = SubResource("Box")
+material_override = SubResource("Metal")
+
+[node name="BumperRear" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.58, 2.12)
+scale = Vector3(1.98, 0.14, 0.13)
+mesh = SubResource("Box")
+material_override = SubResource("Metal")
+
+[node name="Plate" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.85, 2.09)
+scale = Vector3(0.53, 0.17, 0.04)
+mesh = SubResource("Box")
+material_override = SubResource("Ivory")
+
+[node name="Dash" type="MeshInstance3D" parent="."]
+position = Vector3(0, 1.085, -0.98)
+scale = Vector3(1.8, 0.16, 0.35)
+mesh = SubResource("Box")
+material_override = SubResource("Rubber")
+
+[node name="RackFront" type="MeshInstance3D" parent="."]
+position = Vector3(0, 2.44, -0.26)
+scale = Vector3(1.52, 0.06, 0.07)
+mesh = SubResource("Box")
+material_override = SubResource("Metal")
+
+[node name="RackRear" type="MeshInstance3D" parent="."]
+position = Vector3(0, 2.44, 1.13)
+scale = Vector3(1.52, 0.06, 0.07)
+mesh = SubResource("Box")
+material_override = SubResource("Metal")
+
+[node name="PaintLowerLeft" type="MeshInstance3D" parent="."]
+position = Vector3(-0.925, 0.83, 0)
+scale = Vector3(0.09, 0.51, 4.14)
+mesh = SubResource("Box")
+material_override = SubResource("Paint")
+
+[node name="MudLeft" type="MeshInstance3D" parent="."]
+position = Vector3(-0.977, 0.77, 0.1)
+scale = Vector3(0.013, 0.42, 3.8)
+mesh = SubResource("Box")
+material_override = SubResource("Rubber")
+
+[node name="DoorLeft" type="MeshInstance3D" parent="."]
+position = Vector3(-0.89, 1.24, 1.16)
+scale = Vector3(0.09, 0.32, 1.84)
+mesh = SubResource("Box")
+material_override = SubResource("Ivory")
+
+[node name="DoorPostLeft" type="MeshInstance3D" parent="."]
+position = Vector3(-0.89, 1.45, 0.32)
+scale = Vector3(0.09, 0.76, 0.25)
+mesh = SubResource("Box")
+material_override = SubResource("Ivory")
+
+[node name="BodyPostLeft" type="MeshInstance3D" parent="."]
+position = Vector3(-0.89, 1.45, 1.95)
+scale = Vector3(0.09, 0.76, 0.26)
+mesh = SubResource("Box")
+material_override = SubResource("Ivory")
+
+[node name="BodyPillarLeft" type="MeshInstance3D" parent="."]
+position = Vector3(-0.89, 1.48, -1.13)
+rotation = Vector3(0.16, 0, 0)
+scale = Vector3(0.09, 0.77, 0.12)
+mesh = SubResource("Box")
+material_override = SubResource("Ivory")
+
+[node name="WindowLeft" type="MeshInstance3D" parent="."]
+position = Vector3(-0.89, 1.46, -0.44)
+scale = Vector3(0.05, 0.76, 1.32)
+mesh = SubResource("Box")
+material_override = SubResource("Glass")
+
+[node name="WindowRearLeft" type="MeshInstance3D" parent="."]
+position = Vector3(-0.89, 1.615, 1.13)
+scale = Vector3(0.05, 0.43, 1.4)
+mesh = SubResource("Box")
+material_override = SubResource("Glass")
+
+[node name="StripeLeft" type="MeshInstance3D" parent="."]
+position = Vector3(-0.941, 1.25, 1.13)
+scale = Vector3(0.04, 0.09, 1.83)
+mesh = SubResource("Box")
+material_override = SubResource("Stripe")
+
+[node name="TrimLeft" type="MeshInstance3D" parent="."]
+position = Vector3(-0.98, 0.95, 0.1)
+scale = Vector3(0.03, 0.055, 3.89)
+mesh = SubResource("Box")
+material_override = SubResource("Ivory")
+
+[node name="TailLeft" type="MeshInstance3D" parent="."]
+position = Vector3(-0.66, 0.88, 2.08)
+scale = Vector3(0.35, 0.18, 0.06)
+mesh = SubResource("Box")
+material_override = SubResource("Tail")
+
+[node name="LampLeft" type="MeshInstance3D" parent="."]
+position = Vector3(-0.65, 0.9, -2.085)
+scale = Vector3(0.4, 0.19, 0.05)
+mesh = SubResource("Box")
+material_override = SubResource("Lamp")
+
+[node name="PaintMirrorLeft" type="MeshInstance3D" parent="."]
+position = Vector3(-1.08, 1.32, -0.83)
+scale = Vector3(0.2, 0.19, 0.14)
+mesh = SubResource("Box")
+material_override = SubResource("Paint")
+
+[node name="MirrorArmLeft" type="MeshInstance3D" parent="."]
+position = Vector3(-0.985, 1.235, -0.83)
+scale = Vector3(0.18, 0.04, 0.05)
+mesh = SubResource("Box")
+material_override = SubResource("Rubber")
+
+[node name="RackLeft" type="MeshInstance3D" parent="."]
+position = Vector3(-0.7, 2.42, 0.44)
+scale = Vector3(0.055, 0.12, 1.55)
+mesh = SubResource("Box")
+material_override = SubResource("Metal")
+
+[node name="PaintLowerRight" type="MeshInstance3D" parent="."]
+position = Vector3(0.925, 0.83, 0)
+scale = Vector3(0.09, 0.51, 4.14)
+mesh = SubResource("Box")
+material_override = SubResource("Paint")
+
+[node name="MudRight" type="MeshInstance3D" parent="."]
+position = Vector3(0.977, 0.77, 0.1)
+scale = Vector3(0.013, 0.42, 3.8)
+mesh = SubResource("Box")
+material_override = SubResource("Rubber")
+
+[node name="DoorRight" type="MeshInstance3D" parent="."]
+position = Vector3(0.89, 1.24, 1.16)
+scale = Vector3(0.09, 0.32, 1.84)
+mesh = SubResource("Box")
+material_override = SubResource("Ivory")
+
+[node name="DoorPostRight" type="MeshInstance3D" parent="."]
+position = Vector3(0.89, 1.45, 0.32)
+scale = Vector3(0.09, 0.76, 0.25)
+mesh = SubResource("Box")
+material_override = SubResource("Ivory")
+
+[node name="BodyPostRight" type="MeshInstance3D" parent="."]
+position = Vector3(0.89, 1.45, 1.95)
+scale = Vector3(0.09, 0.76, 0.26)
+mesh = SubResource("Box")
+material_override = SubResource("Ivory")
+
+[node name="BodyPillarRight" type="MeshInstance3D" parent="."]
+position = Vector3(0.89, 1.48, -1.13)
+rotation = Vector3(0.16, 0, 0)
+scale = Vector3(0.09, 0.77, 0.12)
+mesh = SubResource("Box")
+material_override = SubResource("Ivory")
+
+[node name="WindowRight" type="MeshInstance3D" parent="."]
+position = Vector3(0.89, 1.46, -0.44)
+scale = Vector3(0.05, 0.76, 1.32)
+mesh = SubResource("Box")
+material_override = SubResource("Glass")
+
+[node name="WindowRearRight" type="MeshInstance3D" parent="."]
+position = Vector3(0.89, 1.615, 1.13)
+scale = Vector3(0.05, 0.43, 1.4)
+mesh = SubResource("Box")
+material_override = SubResource("Glass")
+
+[node name="StripeRight" type="MeshInstance3D" parent="."]
+position = Vector3(0.941, 1.25, 1.13)
+scale = Vector3(0.04, 0.09, 1.83)
+mesh = SubResource("Box")
+material_override = SubResource("Stripe")
+
+[node name="TrimRight" type="MeshInstance3D" parent="."]
+position = Vector3(0.98, 0.95, 0.1)
+scale = Vector3(0.03, 0.055, 3.89)
+mesh = SubResource("Box")
+material_override = SubResource("Ivory")
+
+[node name="TailRight" type="MeshInstance3D" parent="."]
+position = Vector3(0.66, 0.88, 2.08)
+scale = Vector3(0.35, 0.18, 0.06)
+mesh = SubResource("Box")
+material_override = SubResource("Tail")
+
+[node name="LampRight" type="MeshInstance3D" parent="."]
+position = Vector3(0.65, 0.9, -2.085)
+scale = Vector3(0.4, 0.19, 0.05)
+mesh = SubResource("Box")
+material_override = SubResource("Lamp")
+
+[node name="PaintMirrorRight" type="MeshInstance3D" parent="."]
+position = Vector3(1.08, 1.32, -0.83)
+scale = Vector3(0.2, 0.19, 0.14)
+mesh = SubResource("Box")
+material_override = SubResource("Paint")
+
+[node name="MirrorArmRight" type="MeshInstance3D" parent="."]
+position = Vector3(0.985, 1.235, -0.83)
+scale = Vector3(0.18, 0.04, 0.05)
+mesh = SubResource("Box")
+material_override = SubResource("Rubber")
+
+[node name="RackRight" type="MeshInstance3D" parent="."]
+position = Vector3(0.7, 2.42, 0.44)
+scale = Vector3(0.055, 0.12, 1.55)
+mesh = SubResource("Box")
+material_override = SubResource("Metal")

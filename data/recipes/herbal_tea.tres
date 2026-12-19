@@ -1,0 +1,11 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/recipe.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+ingredients = {"herbs": 1, "water": 1}
+utensil = "mug"
+chop = false
+minutes = 4
+serve_in_thermos = true

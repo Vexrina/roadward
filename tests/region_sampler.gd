@@ -18,6 +18,9 @@ func _initialize() -> void:
 	for meters in range(0,12501,5):
 		var pos := Vector2(0,-meters)
 		var r := Regions.sample(pos,107)
+		var landscape := Regions.terrain_sample(pos,107,true)
+		for field in ["weights","ground","foliage","density","amplitude","frequency","mountains","formation_falloff_m"]:
+			expect(landscape[field]==r[field],"Matching landscape "+field)
 		var total := 0.0
 		for v: float in r.weights.values(): total += v
 		expect(absf(total-1.0)<0.00001,"Normalized weights")

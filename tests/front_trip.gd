@@ -28,7 +28,7 @@ func scenario() -> void:
 	var warned := false
 	var trace := FileAccess.open(FOLDER+"parking.csv", FileAccess.WRITE)
 	trace.store_line("minute,cloud,precipitation,wetness,pressure_hpa,eta_min")
-	for i in 420:
+	for i in 1200:
 		game.journey._advance_clock((at-game.journey.absolute_minutes())/60.0)
 		game._physics_process(0.0)
 		var state: Dictionary = game.world.environment_sample

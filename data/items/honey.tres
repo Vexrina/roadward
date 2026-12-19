@@ -1,0 +1,17 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/honey.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"honey"
+label_key = "ITEM_HONEY"
+label = "Липовый мёд"
+group = "food"
+mass_kg = 0.45
+stack_max = 4
+perishable = {"shelf_life_h": 2400, "cold_factor": 0.35}
+use = {"action": "eat", "satiety": 18, "mood": 4}
+tags = PackedStringArray("shelf", "crate", "awning", "trunk")
+scene = ExtResource("2")

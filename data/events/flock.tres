@@ -1,0 +1,20 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/road_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"flock"
+title = "Пастуший свисток"
+prop = "fence"
+scene_kind = "crossing"
+regions = PackedInt32Array(0, 2, 5, 6, 9)
+hours = Vector2(0,24)
+weather = PackedStringArray()
+setup = "Овцы разбежались у брода, пастух потерял свисток."
+action = "Отыскать свисток"
+cost = ""
+reward = "coins"
+outcome = "За находку пастух отдал мелочь из кармана."
+minutes = 5
+once = true

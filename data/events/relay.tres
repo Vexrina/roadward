@@ -1,0 +1,20 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/road_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"relay"
+title = "Молчание рации"
+prop = "antenna"
+scene_kind = "breakdown"
+regions = PackedInt32Array(1, 2, 4, 5, 7, 8)
+hours = Vector2(0,24)
+weather = PackedStringArray()
+setup = "Ремонтники никак не могут поймать частоту вышки."
+action = "Настроить антенну"
+cost = ""
+reward = "coins"
+outcome = "Шум сменился голосом диспетчера."
+minutes = 5
+once = true

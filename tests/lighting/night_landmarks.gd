@@ -40,11 +40,14 @@ func scenario() -> void:
 	env.glow_enabled = false
 	var glow_pixels := differing_pixels(reference, await frame())
 	env.glow_enabled = true
-	env.ssao_enabled = false
-	var ao_pixels := differing_pixels(reference, await frame())
-	env.ssao_enabled = true
-	print("High profile sampled pixel differences glow=", glow_pixels, " SSAO=", ao_pixels)
-	require(glow_pixels > 0 and ao_pixels > 0, "Both high-profile effects change rendered pixels")
+	require(glow_pixels > 0, "Glow changes rendered pixels")
+	if RenderingServer.get_current_rendering_method() == "forward_plus":
+		env.ssao_enabled = false
+		var ao_pixels := differing_pixels(reference, await frame())
+		env.ssao_enabled = true
+		require(ao_pixels > 0, "SSAO changes rendered pixels in Forward+")
+	else:
+		require(not env.ssao_enabled, "SSAO disabled on unsupported renderers")
 	car.transform = Transform3D(site.basis, site * Vector3(0, 0.45, 22.0))
 	camera.position = site * Vector3(0.0, 1.45, 19.7)
 	camera.look_at(site * Vector3(3.8, 0.6, 3.0))

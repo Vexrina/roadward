@@ -1,0 +1,14 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/brooch.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"brooch"
+label_key = "ITEM_BROOCH"
+label = "Янтарная брошь"
+group = "keepsake"
+mass_kg = 0.02
+tags = PackedStringArray("shelf", "trunk")
+scene = ExtResource("2")

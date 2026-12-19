@@ -1,0 +1,15 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/species.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+behavior = "shy"
+scale_factor = 1.04
+fur = Color(0.635294, 0.478431, 0.333333, 1)
+speed_mps = 8.0
+notice_m = 13
+day_weight = 3
+night_weight = 1
+season_weights = PackedInt32Array(1, 1, 1, 1)
+group_size = 1

@@ -8,3 +8,5 @@ extends Resource
 @export var direct_energy: Curve
 @export var sky_energy: Curve
 @export var mist: Curve
+@export var day_exposure := 0.68
+@export var night_exposure := 0.85

@@ -1,0 +1,22 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/scarf.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"scarf"
+label_key = "ITEM_SCARF"
+label = "Шерстяной шарф"
+group = "clothes"
+mass_kg = 0.16
+value = 4
+rarity = "uncommon"
+durability = 80
+equip_slot = "face"
+warmth = 0.28
+rain = 0.03
+wind = 0.24
+visibility = 0.1
+tags = PackedStringArray("crate", "awning", "trunk")
+scene = ExtResource("2")

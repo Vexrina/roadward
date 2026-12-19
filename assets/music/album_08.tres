@@ -1,0 +1,14 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/audio/track_def.gd" id="1"]
+[ext_resource type="AudioStream" path="res://assets/music/road_08_0.ogg" id="2"]
+[ext_resource type="AudioStream" path="res://assets/music/road_08_1.ogg" id="3"]
+[ext_resource type="AudioStream" path="res://assets/music/road_08_2.ogg" id="4"]
+
+[resource]
+script = ExtResource("1")
+style = "Лоу-фай"
+mood = "Задумчивое"
+region = "Болото"
+tempo = 70
+tracks = Array[AudioStream]([ExtResource("2"), ExtResource("3"), ExtResource("4")])

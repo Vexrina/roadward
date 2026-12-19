@@ -41,14 +41,14 @@ func _run() -> void:
 	var rain := {}
 	var drying := {}
 	var fog := {}
-	for minute in range(375,675):
+	for minute in range(375,1375):
 		var state := Model.sample(FOREST,107,minute,Vector2.UP)
 		if rain.is_empty() and state.wetness>=.66: rain = state
 		if not rain.is_empty() and state.precipitation==0 and state.wetness>.15 and state.wetness<.40:
 			drying = state
 			break
 	for slot in range(160):
-		var state := Model.sample(FOREST,107,375+dry.front_eta_minutes+slot*440+45,Vector2.UP)
+		var state := Model.sample(FOREST,107,375+dry.front_eta_minutes+slot*Model.INTERVAL/Model.real_seconds_per_game_minute+180,Vector2.UP)
 		if state.weather==Model.FOG and state.wetness==0:
 			fog = state
 			break
@@ -60,6 +60,7 @@ func _run() -> void:
 	for state: Dictionary in [dry,rain,drying,fog]:
 		results.append(brake_run(car,state))
 		print("20 m/s -> 0; asphalt, tires 90%; ",state.weather," wetness ",state.wetness," grip ",car.contact_grip(0)," distance m ",results[-1])
+	check(results[0] > 22 and results[0]<25,"Emergency brake within 8–9 m/s² at 20 m/s")
 	check(results[1]>results[2] and results[2]>results[0] and is_equal_approx(results[0],results[3]),"Wet, drying, dry and dry fog braking order")
 	for row: Array in [[{"wetness":1.0/3},.85],[{"wetness":2.0/3},.70],[{"wetness":1.0},.55],[{"snow":1.0},.50],[{"ice":1.0},.30]]:
 		car.set_environment_sample(row[0])

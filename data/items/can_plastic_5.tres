@@ -1,0 +1,16 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/can_plastic.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"can_plastic_5"
+label_key = "ITEM_CAN_PLASTIC_5"
+label = "Канистра, пластик, 5 л"
+group = "container"
+mass_kg = 0.4
+value = 2
+use = {"liters": 5}
+tags = PackedStringArray("can", "plastic")
+scene = ExtResource("2")

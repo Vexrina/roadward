@@ -3,8 +3,10 @@ extends SceneTree
 const Game = preload("res://scenes/main.tscn")
 class StationJourney extends "res://scripts/journey/journey.gd":
 	var slot := "user://station_test_%d.json" % OS.get_process_id()
-	func save_game(path: String = "") -> bool:
-		return super.save_game(slot if path.is_empty() else path)
+	var refuse_save := false
+	func save_game(path: String = "", background := false) -> bool:
+		if refuse_save: return false
+		return super.save_game(slot if path in ["",PERSIST_PATH] else path,background)
 	func load_game(path: String = "") -> bool:
 		return super.load_game(slot if path.is_empty() else path)
 
@@ -35,7 +37,14 @@ func _run() -> void:
 	game.journey.new_game(false)
 	game.begin()
 	await station_trip(game)
+	game.journey.parts = 1
+	game.journey.tires = 80
+	game.journey.refuse_save = true
+	game.local_action("service")
+	check(game.journey.tires == 100 and game.feedback == game.tr("Не удалось сохранить поездку."),"Show save failure after servicing")
+	game.journey.refuse_save = false
 	game.journey.new_game(false)
+	game.journey.route_seed = 107
 	game.begin()
 	var inventory_key := InputEventKey.new()
 	inventory_key.pressed = true
@@ -49,6 +58,10 @@ func _run() -> void:
 	check(game.journey.water == bottles-1 and game.journey.hydration == 95, "Drink carried water")
 	check(game.page.is_empty() and game.car.driver.active_action == "drink", "Drinking closes backpack and starts gesture")
 	var lake: Vector2 = game.world._lake_for(Vector2i.ZERO)
+	if not lake.is_finite():
+		check(false, "Rescue fixture needs a lake in the starting cell")
+		quit(1)
+		return
 	game.car.position = Vector3(lake.x,game.world.ground_height(lake.x,lake.y),lake.y)
 	game.update_location()
 	game._input(inventory_key)
@@ -87,7 +100,7 @@ func _run() -> void:
 		check(game.car.exit_pending and not game.car.on_foot, "Exit was not queued")
 		game._physics_process(1.0/60)
 		check(absf(game.car.speed) < absf(velocity) and not game.car.on_foot, "Expected gradual braking")
-		for i in 150: game._physics_process(1.0/60)
+		for i in 240: game._physics_process(1.0/60)
 		check(game.car.on_foot and not game.car.exit_pending and game.car.speed == 0.0, "Queued exit did not complete")
 		press_e(game)
 		check(not game.car.on_foot, "Could not reboard after automatic stop")
@@ -118,6 +131,8 @@ func _run() -> void:
 		check(image != null and not image.is_empty(),"Missing rendered frame")
 		if image: image.save_png(OS.get_environment("TEMP").path_join("roadward-render-check.png"))
 	game.disconnect_game("")
+	for suffix in ["",".bak",".tmp"]:
+		DirAccess.remove_absolute(game.journey.slot + suffix)
 	game.free()
 	print("Integration failures: ",failures)
 	quit(1 if failures else 0)
@@ -191,8 +206,12 @@ func station_trip(game) -> void:
 	press_e(game)
 	check(car.trunk_open and trip.trunk_fuel == 25 and trip.held_fuel == 0,"Stow can")
 	aim(game,car.to_global(Vector3(-2.2,0,0)),car.to_global(Vector3(0,1.1,0)))
+	game.update_location()
+	check(trip.route_pose.has("foot_x"),"Driver is outside before boarding")
 	press_e(game)
 	check(not car.on_foot,"Board through driver's door")
+	var boarded := StationJourney.new()
+	check(boarded.load_game() and not boarded.route_pose.has("foot_x"),"Boarding saves a seated pose immediately")
 	trip.travel(250)
 	car.reset_pose(trip.distance)
 	check(trip.save_game(),"Save after driving")
@@ -218,6 +237,25 @@ func station_trip(game) -> void:
 	aim(game,car.position + Vector3(2.2,0,0),car.position + Vector3(0,1.1,0))
 	var fuel_before: float = trip.fuel
 	press_e(game)
+	check(trip.fuel == fuel_before and trip.held_fuel == 25,"Tap must not pour fuel")
+	var hold := InputEventKey.new()
+	hold.physical_keycode = KEY_E
+	hold.pressed = true
+	game._input(hold)
+	var seconds: float = minf(25,100-fuel_before)*trip.vehicle_config.tank_liters/100
+	game.interaction._process(1.5)
+	var partial: float = fuel_before + 150.0/trip.vehicle_config.tank_liters
+	check(is_equal_approx(trip.fuel,partial) and game.interaction.is_holding(),"Pour takes one second per litre")
+	hold.pressed = false
+	game._input(hold)
+	var saved := StationJourney.new()
+	check(saved.load_game() and is_equal_approx(saved.fuel,partial) and is_equal_approx(saved.inventory.can_at("hand").liters,8.5),"Save partial pour on release")
+	aim(game,car.position + Vector3(2.2,0,0),car.position + Vector3(0,1.1,0))
+	hold.pressed = true
+	game._input(hold)
+	game.interaction._process(seconds-1.5)
+	hold.pressed = false
+	game._input(hold)
 	check(is_equal_approx(trip.fuel,minf(100,fuel_before+25)) and is_equal_approx(trip.held_fuel,maxf(0,fuel_before-75)),"Pour at car")
 	for suffix in ["",".bak"]:
 		DirAccess.remove_absolute(trip.slot + suffix)

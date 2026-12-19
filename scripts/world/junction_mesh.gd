@@ -5,15 +5,38 @@ extends RefCounted
 # a tangent. All polygon operations use node-local plan coordinates.
 var spans := {}
 var chunk_spans := {}
-var _masks := []
+var _masks := {}
+var _mask_id := 0
 var _center: Vector3
 var _axis: Vector3
 var _plane: Vector3
 var _reach := 0.0
 var _sections := {}
+var _lanes := {}
+
+static func reach(world, junction: String) -> float:
+	var edges: Array = world.graph.adjacency[junction]
+	var distance := 20.0
+	var tips := PackedVector3Array()
+	tips.resize(edges.size())
+	# Stop extending once all outward arms have independent shoulders.
+	while distance < 320.0:
+		var close := false
+		for i in edges.size():
+			var p: Vector3 = world._outward(junction,edges[i],distance)
+			for j in i:
+				if p.distance_squared_to(tips[j])<24.0*24.0:
+					close = true
+					break
+			if close: break
+			tips[i] = p
+		if not close: break
+		distance += 8.0
+	return distance
 
 static func build(world, junction: String):
 	var patch = new()
+	patch._reach = world._junction_reach(junction)
 	patch._build(world,junction)
 	return patch
 
@@ -24,35 +47,36 @@ func _build(world, junction: String) -> void:
 	var edges: Array = world.graph.adjacency[junction].duplicate()
 	edges.sort()
 	edges.sort_custom(func(a,b): return world._road_width(a)>world._road_width(b))
-	_reach = 20.0
-	# Stop extending once all outward arms have independent shoulders.
-	while _reach < 320.0:
-		var close := false
-		for i in edges.size():
-			var p: Vector3 = world._outward(junction,edges[i],_reach)
-			for j in i:
-				var q: Vector3 = world._outward(junction,edges[j],_reach)
-				if p.distance_squared_to(q)<24.0*24.0: close = true
-		if not close: break
-		_reach += 8.0
 	# Draw the widest carriageway first. Shoulders have lower priority than
 	# every carriageway, even where an acute branch runs beside the trunk.
 	for id: String in edges:
 		var points: PackedVector3Array = world.graph.curves[id].get_baked_points()
 		var forward: bool = world.graph.endpoints[id][0]==junction
+		var half: float = world._road_width(id)*.5
 		var sections := []
 		var span_ids := []
 		for step in points.size():
 			var i := step if forward else points.size()-1-step
 			var distance := points[i].distance_to(_center)
 			var last := distance>=_reach+18 or step==points.size()/2
-			var section: Array = world._cross_section(points,i,world._road_width(id)*0.5,id)
-			sections.append(_section(world,id,points[i],section[0],distance,last))
+			var weight := 0.0 if last else 1.0-smoothstep(_reach,_reach+18,distance)
+			sections.append(_section(world,id,points,i,half,weight))
 			if step>0: span_ids.append(i-1 if forward else i)
 			if last: break
+		for profile: Array in sections:
+			var v: Vector3 = (profile[0][2]+profile[0][5])*0.5
+			var at := Vector2(v.x,v.z)
+			var lo := Vector2i(((at-Vector2.ONE*6.33)/8).floor())
+			var hi := Vector2i(((at+Vector2.ONE*6.33)/8).floor())
+			for x in range(lo.x,hi.x+1):
+				for y in range(lo.y,hi.y+1):
+					var cell := Vector2i(x,y)
+					if not _lanes.has(cell): _lanes[cell] = []
+					_lanes[cell].append([id,at])
 		_sections[id] = [sections,span_ids]
 		spans[id] = {}
 		for span: int in span_ids: spans[id][span] = []
+	var corners := _round_corners(world,junction,edges)
 	for shoulder in [false,true]:
 		for id: String in edges:
 			var sections: Array = _sections[id][0]
@@ -65,9 +89,12 @@ func _build(world, junction: String) -> void:
 					var l: int = strip[0]
 					var r: int = strip[1]
 					_add_strip(world,id,span_ids[i],a,b,l,r,shoulder)
-		_round_corners(world,junction,edges,shoulder)
+		for corner: Array in corners:
+			var vertices: PackedVector3Array = corner[5 if shoulder else 4]
+			_append_polygon(world,corner[0],corner[1],corner[2],vertices,corner[3],corner[3],shoulder,vertices[0],vertices[1])
 	_masks.clear()
 	_sections.clear()
+	_lanes.clear()
 	_assign_chunks(world.CHUNK)
 
 # A flank can cross the stream boundary even when its centreline belongs
@@ -115,26 +142,36 @@ static func clip_to_chunk(face: Array,index: int,size: float) -> Array:
 			result.append([a,b,c,face[3],face[4],face[5],poly[0][1],poly[i][1],poly[i+1][1],face[9],[poly[0][2],poly[i][2],poly[i+1][2]]])
 	return result
 
-func _section(world, id: String, p: Vector3, original: Array, distance: float, last: bool) -> Array:
-	var weight := 0.0 if last else 1.0-smoothstep(_reach,_reach+18,distance)
-	var right: Vector3 = original[5]-original[2]
+func _section(world, id: String, points: PackedVector3Array, index: int, half: float, weight: float) -> Array:
+	var p := points[index]
+	var original := []
+	var right: Vector3
+	if weight==1.0:
+		var across: Vector3 = world._plan_right(points,index,id)
+		right = (p+across*half)-(p-across*half)
+	else:
+		original = world._cross_section(points,index,half,id)[0]
+		right = original[5]-original[2]
 	right.y = 0
 	right = right.normalized()
-	var half: float = world._road_width(id)*0.5
 	var shoulder := lerpf(world.SHOULDER,2.4 if _reach>44 else 4.2,weight)
 	var offsets := [-half-shoulder,-half-shoulder*0.5,-half,-0.07,0.07,half,half+shoulder*.5,half+shoulder]
 	var cross_section := []
 	for i in 8:
 		var v: Vector3 = p + right*offsets[i]
+		if weight==0:
+			v.y = original[i].y
+			cross_section.append(v-_center)
+			continue
 		var local := v-_center
-		var grade := _grade(world,local)
-		if i in [0,7]:
-			grade = world._terrain_height(v.x,v.z)+0.055
-		elif i in [1,6]:
+		var grade: float = world._terrain_height(v.x,v.z)+0.055 if i==0 or i==7 else _grade(world,local)
+		if i==1 or i==6:
 			grade = maxf(grade-0.035,world._terrain_height(v.x,v.z)+0.055)
-		v.y = lerpf(original[i].y,grade,weight)
+		v.y = grade if weight==1 else lerpf(original[i].y,grade,weight)
 		cross_section.append(v-_center)
-	return [cross_section,world._cover_color(world.road_cover_at(Vector2(p.x,p.z),id)),weight]
+	var xz := Vector2(p.x,p.z)
+	var palette: Dictionary = world.RegionSampler.terrain_sample(xz,world.world_seed)
+	return [cross_section,world._cover_color(world._road_cover(xz,id,palette)),weight,palette.shoulder.darkened(.24),palette.ground.darkened(.29)]
 
 func _grade(world, local: Vector3) -> float:
 	# Continue the main road's longitudinal hill through the co-tangent fork.
@@ -142,6 +179,8 @@ func _grade(world, local: Vector3) -> float:
 	if _reach>44:
 		var projection := _axis*local.dot(_axis)
 		var side := (local-projection).length()
+		if side<=7: return world._design_height(_center+projection)
+		if side>=22: return world._design_height(_center+local)
 		return lerpf(world._design_height(_center+projection),world._design_height(_center+local),smoothstep(7,22,side))
 	return _plane.y+local.x*_plane.x+local.z*_plane.z
 
@@ -149,9 +188,10 @@ func _add_strip(world, id: String, span: int, a: Array, b: Array, l: int, r: int
 	var vertices := PackedVector3Array([a[0][l],a[0][r],b[0][r],b[0][l]])
 	var start: Vector3 = (a[0][l]+a[0][r])*0.5
 	var finish: Vector3 = (b[0][l]+b[0][r])*0.5
-	_append_polygon(world,id,id,span,vertices,a,b,shoulder,start,finish)
+	var outer := -1 if l==0 else (1 if r==7 else 0)
+	_append_polygon(world,id,id,span,vertices,a,b,shoulder,start,finish,outer)
 
-func _append_polygon(world,id: String,owner: String,span: int,vertices: PackedVector3Array,a: Array,b: Array,shoulder: bool,start: Vector3,finish: Vector3) -> void:
+func _append_polygon(world,id: String,owner: String,span: int,vertices: PackedVector3Array,a: Array,b: Array,shoulder: bool,start: Vector3,finish: Vector3,outer := 0) -> void:
 	var polygon := PackedVector2Array()
 	for v in vertices: polygon.append(Vector2(v.x,v.z))
 	if Geometry2D.is_polygon_clockwise(polygon):
@@ -160,38 +200,67 @@ func _append_polygon(world,id: String,owner: String,span: int,vertices: PackedVe
 	var bounds := Rect2(polygon[0],Vector2.ZERO)
 	for v in polygon: bounds = bounds.expand(v)
 	var pieces := [polygon]
-	for mask: Array in _masks:
-		if mask[0]==owner or not bounds.intersects(mask[1]): continue
+	var nearby := {}
+	var buckets := []
+	var lo := Vector2i((bounds.position/16).floor())
+	var hi := Vector2i((bounds.end/16).floor())
+	for x in range(lo.x,hi.x+1):
+		for z in range(lo.y,hi.y+1):
+			var cell := Vector2i(x,z)
+			buckets.append(cell)
+			if not _masks.has(cell): _masks[cell] = []
+			for existing: Array in _masks[cell]:
+				if existing[0]!=owner and bounds.intersects(existing[1]):
+					nearby[existing[3]] = existing
+	for key in nearby:
+		var cut: PackedVector2Array = nearby[key][2]
 		var remaining := []
 		for piece: PackedVector2Array in pieces:
-			remaining.append_array(_subtract(piece,mask[2]))
+			remaining.append_array(_subtract(piece,cut))
 		pieces = remaining
 		if pieces.is_empty(): break
-	_masks.append([owner,bounds,polygon])
+	var mask := [owner,bounds,polygon,_mask_id]
+	_mask_id += 1
+	for cell in buckets: _masks[cell].append(mask)
 	var span_vector := Vector2(finish.x-start.x,finish.z-start.z)
+	var origin := Vector2(start.x,start.z)
+	var divisor := maxf(0.001,span_vector.length_squared())
+	var first_color: Color = a[3] if shoulder else a[1]
+	var last_color: Color = b[3] if shoulder else b[1]
+	var faces: Array = spans[id][span]
 	for piece: PackedVector2Array in pieces:
 		# Subtracting convex masks leaves convex fragments, so a fan suffices.
 		var xyz := PackedVector3Array()
 		var colors := PackedColorArray()
-		for q in piece:
-			var t := clampf((q-Vector2(start.x,start.z)).dot(span_vector)/maxf(0.001,span_vector.length_squared()),0,1)
-			var h := _height(vertices,polygon,q)
+		var untouched := is_same(piece,polygon)
+		for index in piece.size():
+			var q := piece[index]
+			var t := clampf((q-origin).dot(span_vector)/divisor,0,1)
+			var h := vertices[index].y if untouched else _height(vertices,polygon,q)
 			# At shared cuts even a shoulder vertex belongs on the road grade.
 			if shoulder and _beside_lane(q,id):
 				h = lerpf(h,_grade(world,Vector3(q.x,0,q.y)),lerpf(a[2],b[2],t))
 			xyz.append(_center+Vector3(q.x,h,q.y))
-			colors.append(Color("ad9f83") if shoulder else (a[1] as Color).lerp(b[1],t))
+			var color := first_color.lerp(last_color,t)
+			if outer!=0:
+				var inner: Vector3 = a[0][1 if outer<0 else 6].lerp(b[0][1 if outer<0 else 6],t)
+				var distance := q.distance_to(Vector2(inner.x,inner.z))
+				color = color.lerp(a[4].lerp(b[4],t),smoothstep(.0,1.6,distance))
+			colors.append(color)
 		for k in range(1,xyz.size()-1):
 			var cross := (xyz[k+1]-xyz[0]).cross(xyz[k]-xyz[0])
 			# Coincident clip intersections can produce a zero-width sliver.
 			if cross.y<0.00002: continue
 			var n := cross.normalized()
 			if n.y<0.001: continue
-			spans[id][span].append([xyz[0],xyz[k],xyz[k+1],n,id,0.0,colors[0],colors[k],colors[k+1],shoulder])
+			faces.append([xyz[0],xyz[k],xyz[k+1],n,id,0.0,colors[0],colors[k],colors[k+1],shoulder])
 
 # Fillets between the inner edges of adjacent arms. Near-parallel forks
 # already share a long paved footprint; their tangent intersection is at infinity.
-func _round_corners(world,junction: String,edges: Array,shoulder: bool) -> void:
+func _round_corners(world,junction: String,edges: Array) -> Array:
+	var corners := []
+	var xz := Vector2(_center.x,_center.z)
+	var palette: Dictionary = world.RegionSampler.terrain_sample(xz,world.world_seed)
 	var arms := []
 	for id: String in edges:
 		var out: Vector3 = world._outward(junction,id,8)-_center
@@ -212,44 +281,53 @@ func _round_corners(world,junction: String,edges: Array,shoulder: bool) -> void:
 		var begin := corner+da*radius
 		var end := corner+db*radius
 		var id: String = a[2] if a[3]<b[3] else b[2]
-		var cover: Color = world._cover_color(world.road_cover_at(Vector2(_center.x,_center.z),id))
-		var section := [[],cover,1.0]
+		var cover: Color = world._cover_color(world._road_cover(xz,id,palette))
+		var section := [[],cover,1.0,palette.shoulder.darkened(.24),palette.ground.darkened(.29)]
 		var shoulder_width := 2.4 if _reach>44 else 4.2
 		var last := begin
 		var outer := begin+Vector2(-da.y,da.x)*shoulder_width
+		var pts: PackedVector3Array = world.graph.curves[id].get_baked_points()
+		var midpoints := {}
+		for s: int in spans[id]:
+			var mid := (pts[s]+pts[s+1])*.5-_center
+			midpoints[s] = Vector2(mid.x,mid.z)
+		var base := _corner_point(world,corner)
+		var previous := _corner_point(world,last)
+		var previous_lip := _lip_point(world,outer)
 		for k in range(1,9):
 			var t := k/8.0
 			var p := begin.lerp(corner,t).lerp(corner.lerp(end,t),t)
 			var tangent := (corner-begin).lerp(end-corner,t).normalized()
 			var lip := p+Vector2(tangent.y,-tangent.x)*shoulder_width
-			var xy := [corner,last,p] if not shoulder else [last,p,lip,outer]
-			var vertices := PackedVector3Array()
-			for j in xy.size():
-				var v := Vector3(xy[j].x,0,xy[j].y)
-				v.y = _grade(world,v)
-				if shoulder and j>=2:
-					v.y = world._terrain_height(_center.x+v.x,_center.z+v.z)+0.055
-				vertices.append(v)
+			var next := _corner_point(world,p)
+			var next_lip := _lip_point(world,lip)
 			var middle := (p+last)*.5
 			var span := 0
 			var nearest := INF
-			var pts: PackedVector3Array = world.graph.curves[id].get_baked_points()
-			for s: int in spans[id]:
-				var mid := (pts[s]+pts[s+1])*.5-_center
-				var distance := middle.distance_squared_to(Vector2(mid.x,mid.z))
+			for s: int in midpoints:
+				var distance := middle.distance_squared_to(midpoints[s])
 				if distance<nearest:
 					nearest=distance
 					span=s
-			_append_polygon(world,id,"corner%d" % i,span,vertices,section,section,shoulder,vertices[0],vertices[1])
-			last=p
-			outer=lip
+			var pavement := PackedVector3Array([base,previous,next])
+			var verge := PackedVector3Array([previous,next,next_lip,previous_lip])
+			corners.append([id,"corner%d" % i,span,section,pavement,verge])
+			last = p
+			previous = next
+			previous_lip = next_lip
+	return corners
+
+func _corner_point(world, at: Vector2) -> Vector3:
+	var point := Vector3(at.x,0,at.y)
+	point.y = _grade(world,point)
+	return point
+
+func _lip_point(world, at: Vector2) -> Vector3:
+	return Vector3(at.x,world._terrain_height(_center.x+at.x,_center.z+at.y)+0.055,at.y)
 
 func _beside_lane(q: Vector2, id: String) -> bool:
-	for edge: String in _sections:
-		if edge==id: continue
-		for section: Array in _sections[edge][0]:
-			var v: Vector3 = (section[0][2]+section[0][5])*0.5
-			if q.distance_squared_to(Vector2(v.x,v.z))<40: return true
+	for lane: Array in _lanes.get(Vector2i((q/8).floor()),[]):
+		if lane[0]!=id and q.distance_squared_to(lane[1])<40: return true
 	return false
 
 func _height(vertices: PackedVector3Array, poly: PackedVector2Array, q: Vector2) -> float:
@@ -268,16 +346,29 @@ func _height(vertices: PackedVector3Array, poly: PackedVector2Array, q: Vector2)
 # Slice against each side of the convex mask. The outside pieces are disjoint.
 # The surviving inside polygon after the fourth cut is the overlap to discard.
 func _subtract(poly: PackedVector2Array, mask: PackedVector2Array) -> Array:
+	var cuts := 0
+	for i in mask.size():
+		var a := mask[i]
+		var edge := mask[(i+1)%mask.size()]-a
+		var crosses := false
+		for point: Vector2 in poly:
+			var side := edge.cross(point-a)
+			if side>0: crosses = true
+			if side<0: cuts |= 1<<i
+			if crosses and cuts & (1<<i): break
+		if not crosses: return [poly]
+	if cuts==0: return []
 	var inside := poly
 	var result := []
 	for i in mask.size():
+		if not cuts & (1<<i): continue
 		var a := mask[i]
 		var edge := mask[(i+1)%mask.size()]-a
 		var keep := PackedVector2Array()
 		var outside := PackedVector2Array()
 		var p := inside[-1]
 		var d := edge.cross(p-a)
-		for q in inside:
+		for q: Vector2 in inside:
 			var e := edge.cross(q-a)
 			if (e<0)!=(d<0):
 				var meet := p.lerp(q,d/(d-e))

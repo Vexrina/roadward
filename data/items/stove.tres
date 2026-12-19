@@ -1,0 +1,17 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/stove.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"stove"
+label_key = "ITEM_STOVE"
+label = "Походная плита"
+group = "tool"
+mass_kg = 1.3
+value = 5
+rarity = "rare"
+durability = 24
+tags = PackedStringArray("market")
+scene = ExtResource("2")

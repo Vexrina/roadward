@@ -1,0 +1,19 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/road_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"lost_dog"
+title = "Потерянная собака"
+scene_kind = "crossing"
+regions = PackedInt32Array(0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
+hours = Vector2(0,24)
+weather = PackedStringArray()
+setup = "На ошейнике пса номер дорожной бригады."
+action = "Приманить едой"
+cost = "food"
+reward = "reputation"
+outcome = "Хозяин приехал за другом на служебной машине."
+minutes = 15
+once = true

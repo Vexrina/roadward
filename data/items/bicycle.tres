@@ -1,0 +1,16 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/bicycle.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"bicycle"
+label_key = "ITEM_BICYCLE"
+label = "Дорожный велосипед"
+group = "tool"
+mass_kg = 14.5
+volume = Vector3i(2, 3, 2)
+value = 10
+tags = PackedStringArray("heavy", "bicycle")
+scene = ExtResource("2")

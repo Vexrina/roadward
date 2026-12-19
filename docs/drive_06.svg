@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="418" viewBox="0 0 1080 418">
+<title>Время кадра на участках по 125 м</title>
+<rect width="100%" height="100%" fill="#fafaf6"/>
+<g font-family="sans-serif" font-size="15" fill="#243330">
+<text x="27" y="33" font-weight="bold">Время кадра, мс</text>
+<circle cx="272" cy="28" r="5" fill="#95a6b0"/><text x="286" y="33">Максимум</text>
+<circle cx="470" cy="28" r="5" fill="#c74c26"/><text x="484" y="33">Максимум при стриминге</text>
+<circle cx="780" cy="28" r="5" fill="#5a43a2"/><text x="794" y="33">p99</text>
+<circle cx="912" cy="28" r="5" fill="#00776e"/><text x="926" y="33">p95</text>
+<path d="M66 352.0h960" stroke="#c3caca" stroke-dasharray="5 3"/>
+<text x="54" y="357.0" text-anchor="end">0</text>
+<path d="M66 316.5h960" stroke="#c3caca" stroke-dasharray="5 3"/>
+<text x="54" y="321.5" text-anchor="end">10</text>
+<path d="M66 273.9h960" stroke="#c3caca" stroke-dasharray="5 3"/>
+<text x="54" y="278.9" text-anchor="end">22</text>
+<path d="M66 234.8h960" stroke="#c3caca" stroke-dasharray="5 3"/>
+<text x="54" y="239.8" text-anchor="end">33</text>
+<path d="M66 174.5h960" stroke="#c3caca" stroke-dasharray="5 3"/>
+<text x="54" y="179.5" text-anchor="end">50</text>
+<path d="M66 68.0h960" stroke="#c3caca" stroke-dasharray="5 3"/>
+<text x="54" y="73.0" text-anchor="end">80</text>
+<path d="M75.1 352V240.8" stroke="#95a6b0" stroke-width="10.9"><title>18.72 м · 31.317 мс</title></path>
+<text x="66.0" y="378" text-anchor="middle">0</text>
+<path d="M93.2 352V247.9" stroke="#95a6b0" stroke-width="10.9"><title>237.14 м · 29.324 мс</title></path>
+<circle cx="93.2" cy="282.4" r="4" fill="#c74c26"><title>Стриминг · 19.609 мс</title></circle>
+<path d="M111.3 352V254.0" stroke="#95a6b0" stroke-width="10.9"><title>264.23 м · 27.611 мс</title></path>
+<circle cx="111.3" cy="285.3" r="4" fill="#c74c26"><title>Стриминг · 18.799 мс</title></circle>
+<path d="M129.4 352V230.9" stroke="#95a6b0" stroke-width="10.9"><title>433.76 м · 34.118 мс</title></path>
+<circle cx="129.4" cy="273.4" r="4" fill="#c74c26"><title>Стриминг · 22.128 мс</title></circle>
+<path d="M147.5 352V242.8" stroke="#95a6b0" stroke-width="10.9"><title>602.42 м · 30.764 мс</title></path>
+<circle cx="147.5" cy="274.5" r="4" fill="#c74c26"><title>Стриминг · 21.838 мс</title></circle>
+<path d="M165.6 352V207.1" stroke="#95a6b0" stroke-width="10.9"><title>641.56 м · 40.814 мс</title></path>
+<circle cx="165.6" cy="273.6" r="4" fill="#c74c26"><title>Стриминг · 22.088 мс</title></circle>
+<text x="156.6" y="378" text-anchor="middle">625</text>
+<path d="M183.7 352V100.2" stroke="#95a6b0" stroke-width="10.9"><title>827.67 м · 70.937 мс</title></path>
+<circle cx="183.7" cy="274.7" r="4" fill="#c74c26"><title>Стриминг · 21.781 мс</title></circle>
+<path d="M201.8 352V244.1" stroke="#95a6b0" stroke-width="10.9"><title>947.21 м · 30.396 мс</title></path>
+<circle cx="201.8" cy="279.8" r="4" fill="#c74c26"><title>Стриминг · 20.345 мс</title></circle>
+<path d="M220.0 352V246.4" stroke="#95a6b0" stroke-width="10.9"><title>1104.35 м · 29.734 мс</title></path>
+<circle cx="220.0" cy="286.7" r="4" fill="#c74c26"><title>Стриминг · 18.393 мс</title></circle>
+<path d="M238.1 352V228.9" stroke="#95a6b0" stroke-width="10.9"><title>1204.87 м · 34.686 мс</title></path>
+<circle cx="238.1" cy="277.9" r="4" fill="#c74c26"><title>Стриминг · 20.884 мс</title></circle>
+<path d="M256.2 352V272.0" stroke="#95a6b0" stroke-width="10.9"><title>1273.7 м · 22.525 мс</title></path>
+<circle cx="256.2" cy="282.7" r="4" fill="#c74c26"><title>Стриминг · 19.522 мс</title></circle>
+<text x="247.1" y="378" text-anchor="middle">1250</text>
+<path d="M274.3 352V269.2" stroke="#95a6b0" stroke-width="10.9"><title>1483.82 м · 23.322 мс</title></path>
+<circle cx="274.3" cy="279.4" r="4" fill="#c74c26"><title>Стриминг · 20.443 мс</title></circle>
+<path d="M292.4 352V271.8" stroke="#95a6b0" stroke-width="10.9"><title>1570.48 м · 22.602 мс</title></path>
+<circle cx="292.4" cy="278.8" r="4" fill="#c74c26"><title>Стриминг · 20.614 мс</title></circle>
+<path d="M310.5 352V270.2" stroke="#95a6b0" stroke-width="10.9"><title>1665.85 м · 23.054 мс</title></path>
+<circle cx="310.5" cy="280.2" r="4" fill="#c74c26"><title>Стриминг · 20.213 мс</title></circle>
+<path d="M328.6 352V247.0" stroke="#95a6b0" stroke-width="10.9"><title>1830.76 м · 29.589 мс</title></path>
+<circle cx="328.6" cy="278.0" r="4" fill="#c74c26"><title>Стриминг · 20.84 мс</title></circle>
+<path d="M346.8 352V246.2" stroke="#95a6b0" stroke-width="10.9"><title>1883 м · 29.808 мс</title></path>
+<circle cx="346.8" cy="280.7" r="4" fill="#c74c26"><title>Стриминг · 20.097 мс</title></circle>
+<text x="337.7" y="378" text-anchor="middle">1875</text>
+<path d="M364.9 352V256.8" stroke="#95a6b0" stroke-width="10.9"><title>2019.98 м · 26.83 мс</title></path>
+<circle cx="364.9" cy="274.9" r="4" fill="#c74c26"><title>Стриминг · 21.722 мс</title></circle>
+<path d="M383.0 352V251.6" stroke="#95a6b0" stroke-width="10.9"><title>2229.71 м · 28.275 мс</title></path>
+<circle cx="383.0" cy="283.1" r="4" fill="#c74c26"><title>Стриминг · 19.417 мс</title></circle>
+<path d="M401.1 352V268.1" stroke="#95a6b0" stroke-width="10.9"><title>2252.24 м · 23.645 мс</title></path>
+<circle cx="401.1" cy="268.1" r="4" fill="#c74c26"><title>Стриминг · 23.645 мс</title></circle>
+<path d="M419.2 352V272.7" stroke="#95a6b0" stroke-width="10.9"><title>2424.11 м · 22.341 мс</title></path>
+<circle cx="419.2" cy="283.3" r="4" fill="#c74c26"><title>Стриминг · 19.365 мс</title></circle>
+<path d="M437.3 352V251.0" stroke="#95a6b0" stroke-width="10.9"><title>2529.1 м · 28.459 мс</title></path>
+<circle cx="437.3" cy="286.7" r="4" fill="#c74c26"><title>Стриминг · 18.4 мс</title></circle>
+<text x="428.3" y="378" text-anchor="middle">2500</text>
+<path d="M455.4 352V267.5" stroke="#95a6b0" stroke-width="10.9"><title>2664.23 м · 23.796 мс</title></path>
+<circle cx="455.4" cy="277.5" r="4" fill="#c74c26"><title>Стриминг · 20.997 мс</title></circle>
+<path d="M473.5 352V267.9" stroke="#95a6b0" stroke-width="10.9"><title>2779.26 м · 23.702 мс</title></path>
+<circle cx="473.5" cy="288.6" r="4" fill="#c74c26"><title>Стриминг · 17.852 мс</title></circle>
+<path d="M491.7 352V270.0" stroke="#95a6b0" stroke-width="10.9"><title>2883.43 м · 23.108 мс</title></path>
+<circle cx="491.7" cy="287.2" r="4" fill="#c74c26"><title>Стриминг · 18.247 мс</title></circle>
+<path d="M509.8 352V269.3" stroke="#95a6b0" stroke-width="10.9"><title>3040.7 м · 23.287 мс</title></path>
+<circle cx="509.8" cy="287.7" r="4" fill="#c74c26"><title>Стриминг · 18.118 мс</title></circle>
+<path d="M527.9 352V273.4" stroke="#95a6b0" stroke-width="10.9"><title>3204 м · 22.131 мс</title></path>
+<circle cx="527.9" cy="284.3" r="4" fill="#c74c26"><title>Стриминг · 19.06 мс</title></circle>
+<text x="518.8" y="378" text-anchor="middle">3125</text>
+<path d="M546.0 352V264.6" stroke="#95a6b0" stroke-width="10.9"><title>3367.69 м · 24.621 мс</title></path>
+<circle cx="546.0" cy="287.0" r="4" fill="#c74c26"><title>Стриминг · 18.314 мс</title></circle>
+<path d="M564.1 352V248.1" stroke="#95a6b0" stroke-width="10.9"><title>3411.17 м · 29.277 мс</title></path>
+<circle cx="564.1" cy="281.9" r="4" fill="#c74c26"><title>Стриминг · 19.755 мс</title></circle>
+<path d="M582.2 352V271.7" stroke="#95a6b0" stroke-width="10.9"><title>3624.57 м · 22.61 мс</title></path>
+<circle cx="582.2" cy="282.3" r="4" fill="#c74c26"><title>Стриминг · 19.64 мс</title></circle>
+<path d="M600.3 352V260.6" stroke="#95a6b0" stroke-width="10.9"><title>3730.19 м · 25.739 мс</title></path>
+<circle cx="600.3" cy="289.2" r="4" fill="#c74c26"><title>Стриминг · 17.693 мс</title></circle>
+<path d="M618.5 352V276.7" stroke="#95a6b0" stroke-width="10.9"><title>3764.04 м · 21.205 мс</title></path>
+<circle cx="618.5" cy="285.7" r="4" fill="#c74c26"><title>Стриминг · 18.669 мс</title></circle>
+<text x="609.4" y="378" text-anchor="middle">3750</text>
+<path d="M636.6 352V263.1" stroke="#95a6b0" stroke-width="10.9"><title>3935.32 м · 25.045 мс</title></path>
+<circle cx="636.6" cy="281.4" r="4" fill="#c74c26"><title>Стриминг · 19.896 мс</title></circle>
+<path d="M654.7 352V268.9" stroke="#95a6b0" stroke-width="10.9"><title>4003.52 м · 23.407 мс</title></path>
+<circle cx="654.7" cy="284.6" r="4" fill="#c74c26"><title>Стриминг · 18.985 мс</title></circle>
+<path d="M672.8 352V270.3" stroke="#95a6b0" stroke-width="10.9"><title>4168.23 м · 23.018 мс</title></path>
+<circle cx="672.8" cy="286.8" r="4" fill="#c74c26"><title>Стриминг · 18.373 мс</title></circle>
+<path d="M690.9 352V220.4" stroke="#95a6b0" stroke-width="10.9"><title>4300.8 м · 37.065 мс</title></path>
+<circle cx="690.9" cy="287.2" r="4" fill="#c74c26"><title>Стриминг · 18.241 мс</title></circle>
+<path d="M709.0 352V227.3" stroke="#95a6b0" stroke-width="10.9"><title>4482.82 м · 35.122 мс</title></path>
+<circle cx="709.0" cy="286.9" r="4" fill="#c74c26"><title>Стриминг · 18.352 мс</title></circle>
+<text x="700.0" y="378" text-anchor="middle">4375</text>
+<path d="M727.1 352V268.9" stroke="#95a6b0" stroke-width="10.9"><title>4528.74 м · 23.397 мс</title></path>
+<circle cx="727.1" cy="285.4" r="4" fill="#c74c26"><title>Стриминг · 18.752 мс</title></circle>
+<path d="M745.2 352V221.1" stroke="#95a6b0" stroke-width="10.9"><title>4685.78 м · 36.878 мс</title></path>
+<circle cx="745.2" cy="278.6" r="4" fill="#c74c26"><title>Стриминг · 20.673 мс</title></circle>
+<path d="M763.4 352V266.5" stroke="#95a6b0" stroke-width="10.9"><title>4805.6 м · 24.074 мс</title></path>
+<circle cx="763.4" cy="269.5" r="4" fill="#c74c26"><title>Стриминг · 23.24 мс</title></circle>
+<path d="M781.5 352V254.4" stroke="#95a6b0" stroke-width="10.9"><title>4984.39 м · 27.493 мс</title></path>
+<circle cx="781.5" cy="280.8" r="4" fill="#c74c26"><title>Стриминг · 20.065 мс</title></circle>
+<path d="M799.6 352V154.7" stroke="#95a6b0" stroke-width="10.9"><title>5074.05 м · 55.57 мс</title></path>
+<circle cx="799.6" cy="274.1" r="4" fill="#c74c26"><title>Стриминг · 21.95 мс</title></circle>
+<text x="790.5" y="378" text-anchor="middle">5000</text>
+<path d="M817.7 352V272.5" stroke="#95a6b0" stroke-width="10.9"><title>5149 м · 22.407 мс</title></path>
+<circle cx="817.7" cy="283.7" r="4" fill="#c74c26"><title>Стриминг · 19.244 мс</title></circle>
+<path d="M835.8 352V267.6" stroke="#95a6b0" stroke-width="10.9"><title>5289.66 м · 23.77 мс</title></path>
+<circle cx="835.8" cy="280.5" r="4" fill="#c74c26"><title>Стриминг · 20.127 мс</title></circle>
+<path d="M853.9 352V259.3" stroke="#95a6b0" stroke-width="10.9"><title>5417.33 м · 26.104 мс</title></path>
+<circle cx="853.9" cy="281.2" r="4" fill="#c74c26"><title>Стриминг · 19.957 мс</title></circle>
+<path d="M872.0 352V270.3" stroke="#95a6b0" stroke-width="10.9"><title>5554.02 м · 23.018 мс</title></path>
+<circle cx="872.0" cy="287.9" r="4" fill="#c74c26"><title>Стриминг · 18.068 мс</title></circle>
+<path d="M890.2 352V235.5" stroke="#95a6b0" stroke-width="10.9"><title>5646.79 м · 32.811 мс</title></path>
+<circle cx="890.2" cy="284.8" r="4" fill="#c74c26"><title>Стриминг · 18.918 мс</title></circle>
+<text x="881.1" y="378" text-anchor="middle">5625</text>
+<path d="M908.3 352V269.6" stroke="#95a6b0" stroke-width="10.9"><title>5841.24 м · 23.22 мс</title></path>
+<circle cx="908.3" cy="288.1" r="4" fill="#c74c26"><title>Стриминг · 17.991 мс</title></circle>
+<path d="M926.4 352V270.4" stroke="#95a6b0" stroke-width="10.9"><title>5915.14 м · 22.979 мс</title></path>
+<circle cx="926.4" cy="278.9" r="4" fill="#c74c26"><title>Стриминг · 20.597 мс</title></circle>
+<path d="M944.5 352V232.2" stroke="#95a6b0" stroke-width="10.9"><title>6038.68 м · 33.746 мс</title></path>
+<circle cx="944.5" cy="280.4" r="4" fill="#c74c26"><title>Стриминг · 20.161 мс</title></circle>
+<path d="M962.6 352V278.0" stroke="#95a6b0" stroke-width="10.9"><title>6189.82 м · 20.844 мс</title></path>
+<circle cx="962.6" cy="281.6" r="4" fill="#c74c26"><title>Стриминг · 19.843 мс</title></circle>
+<path d="M980.7 352V262.0" stroke="#95a6b0" stroke-width="10.9"><title>6353.06 м · 25.355 мс</title></path>
+<circle cx="980.7" cy="290.7" r="4" fill="#c74c26"><title>Стриминг · 17.256 мс</title></circle>
+<text x="971.7" y="378" text-anchor="middle">6250</text>
+<path d="M998.8 352V272.9" stroke="#95a6b0" stroke-width="10.9"><title>6375.36 м · 22.288 мс</title></path>
+<circle cx="998.8" cy="272.9" r="4" fill="#c74c26"><title>Стриминг · 22.288 мс</title></circle>
+<path d="M1016.9 352V258.5" stroke="#95a6b0" stroke-width="10.9"><title>6516.21 м · 26.326 мс</title></path>
+<circle cx="1016.9" cy="278.0" r="4" fill="#c74c26"><title>Стриминг · 20.856 мс</title></circle>
+<polyline points="75.1,270.0 93.2,272.8 111.3,263.7 129.4,266.1 147.5,258.8 165.6,254.4 183.7,247.7 201.8,269.5 220.0,273.0 238.1,273.0 256.2,278.3 274.3,276.5 292.4,275.8 310.5,277.5 328.6,278.0 346.8,273.7 364.9,274.9 383.0,279.0 401.1,276.0 419.2,278.1 437.3,274.4 455.4,274.3 473.5,275.4 491.7,274.1 509.8,275.6 527.9,275.4 546.0,278.0 564.1,277.4 582.2,276.1 600.3,274.7 618.5,279.1 636.6,273.8 654.7,276.6 672.8,274.1 690.9,274.9 709.0,272.8 727.1,276.1 745.2,258.7 763.4,268.3 781.5,268.0 799.6,256.1 817.7,278.1 835.8,273.9 853.9,277.5 872.0,272.8 890.2,276.2 908.3,276.3 926.4,276.0 944.5,274.6 962.6,279.6 980.7,277.7 998.8,276.3 1016.9,277.2" stroke="#5a43a2" stroke-width="2.5" fill="none"/>
+<polyline points="75.1,277.5 93.2,277.4 111.3,272.8 129.4,276.5 147.5,268.6 165.6,259.5 183.7,263.0 201.8,278.9 220.0,279.9 238.1,279.2 256.2,281.4 274.3,279.9 292.4,279.7 310.5,280.8 328.6,282.0 346.8,281.2 364.9,280.0 383.0,283.3 401.1,282.9 419.2,283.9 437.3,281.6 455.4,279.5 473.5,279.0 491.7,277.8 509.8,280.6 527.9,281.1 546.0,281.6 564.1,281.5 582.2,282.2 600.3,279.5 618.5,282.0 636.6,279.3 654.7,281.3 672.8,278.7 690.9,280.0 709.0,280.4 727.1,281.3 745.2,275.9 763.4,273.6 781.5,274.9 799.6,275.8 817.7,282.3 835.8,283.2 853.9,282.7 872.0,282.5 890.2,282.7 908.3,282.8 926.4,282.4 944.5,280.4 962.6,282.4 980.7,283.1 998.8,281.8 1016.9,280.6" stroke="#00776e" stroke-width="2.5" fill="none"/>
+<text x="546" y="405" text-anchor="middle">Расстояние от старта, м</text>
+</g></svg>

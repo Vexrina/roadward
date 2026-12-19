@@ -1,0 +1,17 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/oats.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"oats"
+label_key = "ITEM_OATS"
+label = "Овсяные хлопья"
+group = "food"
+mass_kg = 0.32
+stack_max = 4
+perishable = {"shelf_life_h": 480, "cold_factor": 0.35}
+use = {"action": "eat", "satiety": 14, "mood": 4}
+tags = PackedStringArray("shelf", "crate", "awning", "trunk")
+scene = ExtResource("2")

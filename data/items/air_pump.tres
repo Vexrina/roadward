@@ -1,0 +1,17 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/air_pump.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"air_pump"
+label_key = "ITEM_AIR_PUMP"
+label = "Насос с манометром"
+group = "tool"
+mass_kg = 1.3
+volume = Vector3i(1, 2, 1)
+value = 4
+durability = 40
+tags = PackedStringArray("service")
+scene = ExtResource("2")

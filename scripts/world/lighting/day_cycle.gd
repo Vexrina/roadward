@@ -11,6 +11,74 @@ var time_of_day := 0.0
 var quality := 1
 var _last_sky_minute := -INF
 var _last_sky := {}
+var _local_lights: Array[OmniLight3D] = []
+var _headlights: Array[SpotLight3D] = []
+var _remaining := 0.0
+var _wind := 0.0
+var _time := 0.0
+var _near: Array[OmniLight3D] = []
+var _eye := Vector3.ZERO
+
+func _ready() -> void:
+	get_tree().node_added.connect(_on_added)
+	get_tree().node_removed.connect(_on_removed)
+	for light in get_tree().root.find_children("*","Light3D",true,false): _on_added(light)
+
+func _on_added(node: Node) -> void:
+	if not node is Light3D or node.get_viewport() != get_viewport(): return
+	if node is OmniLight3D and node not in _local_lights:
+		_local_lights.append(node)
+		if not node.has_meta(&"nominal"): node.set_meta(&"nominal",node.light_energy)
+		node.light_energy = 0.0
+		if node.has_meta(&"managed"): node.hide()
+		_remaining = 0.0
+	elif node is SpotLight3D and node not in _headlights:
+		_headlights.append(node)
+
+func _on_removed(node: Node) -> void:
+	if node is OmniLight3D:
+		_local_lights.erase(node)
+		_near.erase(node)
+	elif node is SpotLight3D:
+		_headlights.erase(node)
+
+func _nearer(a: OmniLight3D, b: OmniLight3D) -> bool:
+	return a.global_position.distance_squared_to(_eye) < b.global_position.distance_squared_to(_eye)
+
+func _process(delta: float) -> void:
+	_remaining -= delta
+	if _remaining <= 0.0:
+		var camera := get_viewport().get_camera_3d()
+		if not camera: return
+		_eye = camera.global_position
+		_remaining = .15
+		var budget := 6
+		for headlight in _headlights:
+			if headlight.is_visible_in_tree() and headlight.global_position.distance_squared_to(_eye) <= 900: budget -= 1
+		var previous := _near.duplicate()
+		_near.clear()
+		var street_lights := sun.basis.z.y < .10
+		for lamp in _local_lights:
+			if lamp.global_position.distance_squared_to(_eye)>900: continue
+			if lamp.has_meta(&"roadside") or lamp.has_meta(&"managed"):
+				if street_lights and lamp.get_parent_node_3d().is_visible_in_tree(): _near.append(lamp)
+			elif lamp.is_visible_in_tree(): _near.append(lamp)
+		_near.sort_custom(_nearer)
+		if _near.size() > maxi(0,budget): _near.resize(maxi(0,budget))
+		for lamp in previous:
+			if lamp in _near: continue
+			lamp.light_energy = 0.0
+			if lamp.has_meta(&"roadside") or lamp.has_meta(&"managed"): lamp.hide()
+		for lamp in _near:
+			if lamp.has_meta(&"roadside") or lamp.has_meta(&"managed"): lamp.show()
+	_time += delta
+	for lamp in _near:
+		var offset := lamp.global_position.x * 2.73
+		var flicker := .032*_wind*sin(TAU*_time*1.1 + offset)
+		if lamp.has_meta(&"fire"):
+			flicker = .105*sin(TAU*_time*3.13 + offset) + .061*sin(TAU*_time*7.4)
+		lamp.light_energy = float(lamp.get_meta(&"nominal")) * (1.0+flicker)
+
 
 func setup(target: Environment, light: DirectionalLight3D) -> void:
 	environment = target
@@ -31,8 +99,6 @@ func setup(target: Environment, light: DirectionalLight3D) -> void:
 	target.tonemap_white = 4.0
 	target.glow_intensity = 0.28
 	target.glow_hdr_threshold = 1.05
-	target.ssao_radius = 0.48
-	target.ssao_intensity = 0.65
 	moon.name = "Moonlight"
 	moon.light_color = Color("#a6c0ee")
 	add_child(moon)
@@ -41,9 +107,12 @@ func setup(target: Environment, light: DirectionalLight3D) -> void:
 func set_quality(level: int) -> void:
 	quality = clampi(level, 0, 2)
 	if environment == null: return
+	_last_sky = {}
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR if quality==0 else Environment.AMBIENT_SOURCE_SKY
+	environment.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED if quality==0 else Environment.REFLECTION_SOURCE_SKY
 	material.set_shader_parameter("detail", quality)
 	environment.glow_enabled = quality == 2
-	environment.ssao_enabled = quality == 2
+	environment.ssao_enabled = quality == 2 and RenderingServer.get_current_rendering_method() == "forward_plus"
 	environment.adjustment_enabled = quality > 0
 	sun.shadow_enabled = quality > 0
 	sun.directional_shadow_max_distance = 42.0 if quality == 1 else 72.0
@@ -68,20 +137,29 @@ func sync(hour: float, game_day: int, weather: Variant) -> void:
 	time_of_day = fposmod(hour,24.0)/24.0
 	var minute := float(game_day)*1440.0+hour*60.0
 	if weather is Dictionary and weather.has("front_bearing"):
-		if absf(minute-_last_sky_minute)<.08 and not _visible_change(weather): return
+		if absf(minute-_last_sky_minute)<(.25 if quality==0 else .08) and not _visible_change(weather): return
 		_last_sky = weather
 		_last_sky_minute = minute
 	else:
 		_last_sky = {}
 
-	var angle := TAU * (time_of_day - 0.25)
+	var day_number := float(game_day) + time_of_day
+	var summer := .5 + .5*cos(TAU*day_number/48.0)
+	var sunrise := lerpf(8.5,4.5,summer)
+	var sunset := lerpf(16.0,21.0,summer)
+	var day_length := sunset - sunrise
+	var altitude := deg_to_rad(lerpf(23.0,67.0,summer))
+	var clock := fposmod(hour - sunrise,24.0)
+	var solar_time := clock / day_length if clock < day_length else 1.0 + (clock-day_length)/(24.0-day_length)
+	var angle := PI * solar_time
 	var east := Vector3(0.65, 0.0, -0.76).normalized()
-	var noon := Vector3(-east.z * 0.44, 0.90, east.x * 0.44).normalized()
-	var solar_dir := (east*cos(angle) + noon*sin(angle)).normalized()
-	var lunar_dir := -solar_dir
+	var noon := Vector3(-east.z*cos(altitude),sin(altitude),east.x*cos(altitude))
+	var solar_dir := east*cos(angle) + noon*sin(angle)
+	var phase := TAU * fposmod(day_number / 29.53 + 0.43, 1.0)
+	var lunar_dir := east*cos(angle-phase) + noon*sin(angle-phase)
 	sun.basis = Basis.looking_at(-solar_dir)
 	moon.basis = Basis.looking_at(-lunar_dir)
-	var t := time_of_day
+	var t := fposmod(0.25 + 0.5*solar_time, 1.0)
 	var state: Dictionary = weather if weather is Dictionary else {}
 	# String presets remain available to the isolated lighting scene.
 	if state.is_empty() and weather is String and weather != "Ясно":
@@ -90,22 +168,22 @@ func sync(hour: float, game_day: int, weather: Variant) -> void:
 			state = {"cloud_cover":preset.cloud_cover,"fog_color":preset.fog_color,
 				"fog_density":preset.fog_density,"light_tint":preset.light_tint}
 	var cover := float(state.get("cloud_cover",0))
+	_wind = float(state.get("wind",0.0))
 	var haze: Color = state.get("fog_color",Color("#bac4c4"))
 	var tint: Color = state.get("light_tint",Color.WHITE)
 	var night := 1.0 - smoothstep(-0.19, 0.11, solar_dir.y)
-	environment.tonemap_exposure = lerpf(0.52, 0.85, night)
+	environment.tonemap_exposure = lerpf(palette.day_exposure, palette.night_exposure, night)
 	haze = haze.lerp(Color("#56647c"), night)
 	var horizon := palette.horizon.sample(t).lerp(haze,cover*0.52+(0.05 if not state.is_empty() else 0.0))*tint
 	var sun_color := palette.sunlight.sample(t)*tint
-	var day_number := float(game_day) + t
-	var phase := TAU * fposmod(day_number / 29.53 + 0.43, 1.0)
 	sun.light_energy = palette.direct_energy.sample(t) * (1.0 - 0.50 * cover)
 	sun.light_color = sun_color
-	moon.light_energy = night * (0.12 + 0.09 * (1.0 - cos(phase)))
+	moon.light_energy = night * smoothstep(-.04,.13,lunar_dir.y) * .15 * (1.0-cos(phase))
 	environment.ambient_light_energy = palette.sky_energy.sample(t)
 	environment.adjustment_saturation = lerpf(1.04, 0.90, night)
 	environment.adjustment_contrast = lerpf(1.01, 0.96, night)
 	environment.fog_light_color = horizon
+	if quality==0: environment.ambient_light_color = horizon.lerp(palette.zenith.sample(t),.4)
 	environment.fog_density = palette.mist.sample(t)+float(state.get("fog_density",0))
 	material.set_shader_parameter("zenith", palette.zenith.sample(t).lerp(haze, cover * 0.58))
 	material.set_shader_parameter("horizon", horizon)

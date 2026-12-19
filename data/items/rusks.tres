@@ -1,0 +1,17 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/rusks.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"rusks"
+label_key = "ITEM_RUSKS"
+label = "Ржаные сухари"
+group = "food"
+mass_kg = 0.2
+stack_max = 4
+perishable = {"shelf_life_h": 380, "cold_factor": 0.35}
+use = {"action": "eat", "satiety": 12, "mood": 4}
+tags = PackedStringArray("shelf", "crate", "awning", "trunk")
+scene = ExtResource("2")

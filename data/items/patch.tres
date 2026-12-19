@@ -1,0 +1,22 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/patch.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"patch"
+label_key = "ITEM_PATCH"
+label = "Джинсовая заплата"
+group = "clothes"
+mass_kg = 0.06
+value = 4
+rarity = "uncommon"
+durability = 80
+equip_slot = "legs"
+warmth = 0.08
+rain = 0.08
+wind = 0.19
+visibility = 0.05
+tags = PackedStringArray("crate", "awning", "trunk")
+scene = ExtResource("2")

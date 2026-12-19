@@ -20,7 +20,11 @@ static func furnish(town) -> void:
 		lamp.light_energy = 2.4
 		lamp.omni_range = 10.0
 		lamp.distance_fade_enabled = true
-		lamp.distance_fade_begin = 40
+		lamp.set_meta(&"roadside",true)
+		lamp.light_cull_mask = preload("res://scripts/world/lighting/practical_lights.gd").SCENERY
+		lamp.distance_fade_begin = 18
+		lamp.distance_fade_length = 12
+		lamp.hide()
 		site.add_child(lamp)
 	var stop: Vector3 = town.local_ground(Vector2(17.9,23.1))
 	site.box(stop+Vector3.UP*.09,Vector3(2.4,.16,3.8),METAL)

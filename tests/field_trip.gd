@@ -49,8 +49,7 @@ func open_shelf() -> bool:
 func scenario() -> void:
 	press_e()
 	if not require(car.on_foot, "Exit the parked wagon"): return
-	await walk_to(Vector3(6,0,3.8))
-	aim(person_center("traveler",Vector3(8.7,1.3,3.8)))
+	await approach_traveler()
 	press_e()
 	if not require(game.page=="dialogue","Speak to Vera"): return
 	game.choose_reply("talk")
@@ -86,6 +85,8 @@ func scenario() -> void:
 	aim(game.cabin_items.navigator.global_position)
 	press_e()
 	if not require(game.page=="navigator","E opens the mounted navigator"): return
+	await process_frame
+	if not require(game.card.size.x>=root.get_visible_rect().size.x-25,"Dashboard map fills viewport"): return
 	for id in ["nav_junctions","nav_marks","nav_course"]:
 		var caption: String = game.journey.field_actions("navigator")[id]
 		var buttons: Array = game.body.find_children("*","Button",true,false)

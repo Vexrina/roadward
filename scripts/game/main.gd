@@ -1,5 +1,17 @@
 extends Node3D
 
+const Bindings := preload("res://scripts/ui/bindings.gd")
+const SeatKeys := preload("res://scripts/network/seat_keys.gd")
+var seat_keys := SeatKeys.new()
+var peer_keys := {}
+const Session := preload("res://scripts/network/session_code.gd")
+var discovery := Session.new()
+var playtest := preload("res://scripts/game/playtest.gd").new()
+var audio := preload("res://scripts/audio/road_audio.gd").new()
+var remap := ""
+var radio := false
+var resume_host := false
+
 const Station = preload("res://scripts/station/interaction.gd")
 const World = preload("res://scripts/world/world.gd")
 const Vehicle = preload("res://scripts/vehicle/vehicle.gd")
@@ -13,10 +25,11 @@ var interaction = InteractionInput.new()
 var field_menu
 var field_tab := "backpack"
 var learned := {}
-const SHARED_FIELDS := ["records","badges","photos","chapter","pet","pet_energy","destination","workshop","fuel","oil","tires","tire_type","scrap","parts","food","water","meals","coins"]
+const SHARED_FIELDS := ["records","badges","photos","chapter","pet","pet_energy","destination","workshop","fuel","oil","dirt","mud","wheel_condition","wheel_pressure","tire_type","coins"]
 const Act = preload("res://scripts/prival/prival_act.gd")
 const Town = preload("res://scripts/prival/prival_town.gd")
 var town
+var _parked_town
 var place_id := ""
 var place_target: Node3D
 var place_reply := ""
@@ -43,6 +56,8 @@ var page := "menu"
 var playing := false
 var passenger := false
 var host_active := false
+var crew := {}
+const COOP_SAVE := "user://roadward_coop.json"
 var joining := false
 var net_tick := 0.0
 var hud_tick := 0.0
@@ -69,19 +84,19 @@ var story_title := ""
 var story_text := ""
 var remote_pack := ""
 const OBJECT_ACTIONS := {
-	"board":["service","wash","paint","interior","feed"],
+	"board":["service","paint","interior","feed"],
 	"dashboard":["music","rescue","feed"],
-	"traveler":["shop","buy_part","badge","sell","take_parcel","drop_parcel","adopt","help_driver","call_driver","barter","yield_herd","shelter"],
+	"traveler":["shop","buy_part","badge","sell","take_parcel","drop_parcel","adopt","help_driver","call_driver","barter","yield_herd","shelter","life_help","life_observe"],
 	"npc":["badge","take_parcel","drop_parcel"],
 	"counter":["shop","buy_part","sell"],
 	"supplies":["shop","buy_part","sell"],
-	"fire":["cook","tea"], "stove":["cook","tea"],
-	"garden":["harvest"], "workbench":["craft","workshop","interior","service","tires_summer","tires_winter","tires_offroad"],
+	"fire":["tea"], "stove":["tea"],
+	"garden":["harvest"], "workbench":["craft","workshop","interior","service","tires_summer","tires_winter","tires_offroad","tires_allseason","tires_studded"],
 	"noticeboard":["camp","garden","harvest","workshop","take_parcel","drop_parcel","shelter"],
 	"visit_stop":["camp","take_parcel","drop_parcel"],
 	"fishing":["cast_fishing","reel_deep","reel_surface"], "forage":["forage"],
-	"encounter":["help_driver","call_driver","barter","yield_herd","shelter"],
-	"craft":["craft","cook","tea"], "pet":["feed"],
+	"encounter":["help_driver","call_driver","barter","yield_herd","shelter","life_help","life_observe"],
+	"craft":["craft","tea"], "pet":["adopt","feed","life_water","life_pat","life_search","life_fetch","life_call","life_stay","life_bowl","life_feeder"],
 	"backpack":["drink","eat","photo","rescue"]
 }
 const OBJECT_NAMES := {
@@ -107,6 +122,10 @@ var connection_time := 0.0
 var autosave_time := 0.0
 
 func _ready() -> void:
+	add_child(audio)
+	add_child(discovery)
+	discovery.found.connect(_join_address)
+	discovery.expired.connect(func(): disconnect_game("Поездка в локальной сети не найдена."))
 	add_child(steam_trip)
 	steam_trip.ready_to_play.connect(_steam_ready)
 	steam_trip.problem.connect(disconnect_game)
@@ -120,9 +139,11 @@ func _ready() -> void:
 	add_child(hud)
 	add_child(interaction)
 	interaction.setup(resolve_interaction, execute_interaction)
+	interaction.pour_finished.connect(_finish_pour)
 	interaction.menu.visibility_changed.connect(func():
 		car.set_process_unhandled_input(playing and page == "" and not interaction.is_menu_open()))
 	var overlay := Control.new()
+	overlay.theme = preload("res://scripts/ui/roadward_theme.tres")
 	hud.add_child(overlay)
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -145,7 +166,13 @@ func _ready() -> void:
 	object_hint.add_theme_constant_override("outline_size",5)
 	overlay.add_child(hint)
 	hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	hint.offset_top = -36
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	hint.offset_top = -88
+	hint.offset_bottom = -12
+	hint.offset_left = 22
+	hint.offset_right = -22
+	get_viewport().size_changed.connect(_navigator_layout)
 	overlay.add_child(card)
 	card.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT)
 	card.offset_left = 40
@@ -158,13 +185,14 @@ func _ready() -> void:
 	card.add_theme_stylebox_override("panel",card_style)
 	card.add_child(body)
 	body.add_theme_constant_override("separation", 6)
-	multiplayer.peer_connected.connect(func(_id): last_payload.clear())
 	multiplayer.connected_to_server.connect(_connected)
 	multiplayer.connection_failed.connect(func(): disconnect_game("Не удалось подключиться. Проверьте адрес хоста."))
 	multiplayer.server_disconnected.connect(func(): disconnect_game("Связь с водителем прервана."))
-	multiplayer.peer_disconnected.connect(func(id): peer_last_action.erase(id))
+	multiplayer.peer_disconnected.connect(_peer_left)
 	world.update_world(0, 0, 9.0)
 	settings.load(settings_path)
+	Bindings.setup(settings)
+	World.Weather.real_seconds_per_game_minute = float(settings.get_value("time","scale",2.0))
 	set_quality(int(settings.get_value("graphics","quality",1)), false)
 	car.mouse_sensitivity = float(settings.get_value("camera","sensitivity",1.0))
 	car.camera_shake_enabled = bool(settings.get_value("camera","shake",false))
@@ -203,7 +231,7 @@ func style(color:Color, margin:int) -> StyleBoxFlat:
 
 func line(s:String, size:int = 16, color:Color = PAPER) -> Label:
 	var label := Label.new()
-	label.text = s
+	label.text = tr(s)
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.add_theme_font_size_override("font_size", size)
 	label.add_theme_color_override("font_color", color)
@@ -212,7 +240,7 @@ func line(s:String, size:int = 16, color:Color = PAPER) -> Label:
 
 func button(s:String, call:Callable, parent:Control = body) -> Button:
 	var b := Button.new()
-	b.text = s
+	b.text = tr(s)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.add_theme_stylebox_override("normal", style(Color("#345149"), 9))
 	b.add_theme_stylebox_override("hover", style(Color("#49665a"), 9))
@@ -220,7 +248,45 @@ func button(s:String, call:Callable, parent:Control = body) -> Button:
 	parent.add_child(b)
 	return b
 
+func _choice(title: String, options: Array, current: int, change: Callable) -> void:
+	var row := HBoxContainer.new()
+	body.add_child(row)
+	var label := Label.new()
+	label.text = tr(title)
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(label)
+	var select := OptionButton.new()
+	for option in options: select.add_item(tr(str(option)))
+	select.select(clampi(current,0,options.size()-1))
+	select.item_selected.connect(change)
+	row.add_child(select)
+
+func _preset(field: String, title: String, options: Array, preview: Node) -> void:
+	_choice(title,options,settings.get_value("player",field,0),func(index):
+		preference("player",field,index)
+		preview.dress(_profile().look,{})
+		preview.stand_for_preview()
+		preview.get_viewport().render_target_update_mode = SubViewport.UPDATE_ONCE)
+
+func _select_key(action: String) -> void:
+	remap = action
+	message("Нажмите новую клавишу")
+
+func _day_length(index: int) -> void:
+	World.Weather.real_seconds_per_game_minute = [1.0,2.0,5.0][index]
+	preference("time","scale",World.Weather.real_seconds_per_game_minute)
+
+func _binding(action: String) -> String:
+	return OS.get_keycode_string(settings.get_value("keys",action,Bindings.DEFAULTS[action]))
+
+func _navigator_layout() -> void:
+	if page!="navigator" or not is_instance_valid(route_map): return
+	card.position = Vector2(12,12)
+	card.size = get_viewport().get_visible_rect().size - Vector2(24,24)
+
 func show_page(next:String) -> void:
+	var leaving_navigator := page=="navigator" and next!="navigator"
+	remap = ""
 	if next in ["inventory","journal","map"]:
 		field_tab = "backpack" if next == "inventory" else next
 		next = "field"
@@ -244,6 +310,11 @@ func show_page(next:String) -> void:
 	for child in body.get_children():
 		body.remove_child(child)
 		child.queue_free()
+	if leaving_navigator:
+		card.offset_left = 40
+		card.offset_top = -232
+		card.offset_right = 515
+		card.offset_bottom = 240
 	if next == "": return
 	match next:
 		"menu":
@@ -254,6 +325,10 @@ func show_page(next:String) -> void:
 			if pending_invite and not playing:
 				button("Принять приглашение Steam", _steam_start.bind(false,pending_invite))
 			if playing:
+				if host_active:
+					var code := str(steam_trip.session_code) if steam_trip.lobby else discovery.code
+					if not code.is_empty():
+						button(tr("Код поездки · %s") % code,func(): DisplayServer.clipboard_set(code); message("Код скопирован."))
 				if host_active and steam_trip.lobby:
 					button("Пригласить друга в Steam",steam_trip.invite_friends)
 					button("Скопировать номер лобби",func(): DisplayServer.clipboard_set(str(steam_trip.lobby)); message("Номер скопирован."))
@@ -264,13 +339,45 @@ func show_page(next:String) -> void:
 			else:
 				button("По письму на север", start_trip.bind(false))
 				button("Бесконечная дорога", start_trip.bind(true))
+				button("Водитель и машина",show_page.bind("player"))
 				button("Продолжить сохранённую поездку", restore_trip)
 				button("Вместе в дорогу", show_page.bind("network"))
 			button("Управление и настройки", show_page.bind("settings"))
+		"player":
+			line("Водитель и машина",28)
+			var nickname := LineEdit.new()
+			nickname.max_length = 18
+			nickname.placeholder_text = tr("Имя в совместной поездке")
+			nickname.text = settings.get_value("player","nickname","")
+			nickname.text_changed.connect(func(value): preference("player","nickname",value))
+			body.add_child(nickname)
+			var models := Vehicle.Config.available()
+			var selected := models.keys().find(settings.get_value("player","vehicle_id","wagon"))
+			_choice("Машина",models.values(),selected,func(index): preference("player","vehicle_id",models.keys()[index]))
+			var frame := SubViewportContainer.new()
+			body.add_child(frame)
+			var preview := FieldMenu.mannequin(frame)
+			preview.dress(_profile().look,{})
+			preview.stand_for_preview()
+			_preset("body","Телосложение",range(1,7),preview)
+			_preset("face","Лицо",range(1,9),preview)
+			_preset("skin","Оттенок кожи",range(1,7),preview)
+			_preset("hair","Цвет волос",["Каштановый","Чёрный","Русый","Медный","Светлый","Седой"],preview)
+			button("Готово",show_page.bind("menu"))
+		"bindings":
+			line("Назначение клавиш",26)
+			for i in Bindings.LABELS.size():
+				var action: String = Bindings.DEFAULTS.keys()[i]
+				var key: int = settings.get_value("keys",action,Bindings.DEFAULTS[action])
+				button(tr(Bindings.LABELS[i])+"   ·   "+OS.get_keycode_string(key),_select_key.bind(action))
+			button("Назад",show_page.bind("settings"))
 		"sleep":
 			line("Ночлег",30)
 			line(sleep_offer.summary,18)
 			button("Устроиться на ночлег",confirm_sleep).name = "ConfirmSleep"
+			button("Спать до бодрости",func():
+				sleep_offer = journey.sleep_preview(sleep_offer.place,true)
+				show_page("sleep"))
 			button("Передумать",show_page.bind(""))
 		"prival_map":
 			var sheet := TextureRect.new()
@@ -281,7 +388,7 @@ func show_page(next:String) -> void:
 			body.add_child(sheet)
 			button("Свернуть план",show_page.bind(""))
 		"prival":
-			line(place_target.interaction_prompt().get_slice(" · ",0),26)
+			line(place_target.interaction_title(Station.context(car,journey)),26)
 			var words: String = town.schedule_text(journey.hour) if place_id=="square" else Act.greeting(journey,place_id)
 			line(place_reply if not place_reply.is_empty() else words,18)
 			if place_id == "square": button("Развернуть план Привала",show_page.bind("prival_map"))
@@ -301,7 +408,7 @@ func show_page(next:String) -> void:
 				var role := str(speaker.get_parent().get_meta("resident_role",""))
 				if world.prival_enabled and speaker_chapter == 0:
 					nameplate = "Дежурный почты" if Act.waybill_pending(journey) and journey.stop_number()==1 else "Путник"
-				if not role.is_empty(): nameplate += " · " + role
+				if not role.is_empty(): nameplate = tr(nameplate)+" · "+tr(role)
 				line(nameplate,28)
 				greeting = journey.REQUESTS[speaker_chapter] if story else "Доброго пути!"
 				if world.prival_enabled and speaker_chapter == 0:
@@ -313,18 +420,19 @@ func show_page(next:String) -> void:
 			var replies: Dictionary = dialogue_choices()
 			var index := 1
 			for id in replies:
-				button("%d · %s" % [index, replies[id]], choose_reply.bind(id))
+				button("%d · %s" % [index, tr(replies[id])], choose_reply.bind(id))
 				index += 1
 		"settings":
 			line("Качество графики")
 			var profiles := OptionButton.new()
-			for title in ["Низкое","Среднее","Высокое"]: profiles.add_item(title)
+			for title in ["Низкое","Среднее","Высокое"]: profiles.add_item(tr(title))
 			profiles.select(quality)
 			profiles.item_selected.connect(set_quality)
 			body.add_child(profiles)
-			line("В дороге", 30)
-			line("W — газ, S — тормоз и задний ход, A/D — руль, пробел — тормоз. E — выйти или сесть. V — вид из салона. Двигайте мышью для обзора.")
-			line("Пешком: WASD — идти, Shift — бег, Ctrl — присесть, пробел — прыжок. E — основное действие, удержание E — выбор мышью или правым стиком, Tab — полевое меню, Esc — меню.")
+			_choice("Игровые сутки",["24 мин","48 мин","2 часа"],[1.0,2.0,5.0].find(World.Weather.real_seconds_per_game_minute),_day_length)
+			button("Назначение клавиш",show_page.bind("bindings"))
+			line(tr("W/S — газ и тормоз, A/D — руль. %s — выйти или сесть. %s — сменить камеру.") % [_binding("rw_use"),_binding("rw_switch_camera")])
+			line(tr("Пешком WASD — идти, %s — бег, %s — присесть, %s — прыжок. Удерживайте %s для выбора. %s — полевое меню, %s — меню.") % [_binding("rw_run"),_binding("rw_crouch"),_binding("rw_jump"),_binding("rw_use"),_binding("rw_field"),_binding("rw_menu")])
 			line("Общая громкость")
 			var volume := HSlider.new()
 			volume.min_value = -60
@@ -341,34 +449,38 @@ func show_page(next:String) -> void:
 			sensitivity.value_changed.connect(func(v): car.mouse_sensitivity=v; preference("camera","sensitivity",v))
 			body.add_child(sensitivity)
 			var shake := CheckButton.new()
-			shake.text = "Покачивание камеры"
+			shake.text = tr("Покачивание камеры")
 			shake.button_pressed = car.camera_shake_enabled
 			shake.toggled.connect(func(v): car.camera_shake_enabled=v; preference("camera","shake",v))
 			body.add_child(shake)
 			button("Назад", show_page.bind("menu"))
 		"network":
 			line("Совместная поездка", 30)
-			line("Запустите Steam на обоих компьютерах. Водитель создаёт поездку, затем приглашает друзей из меню Esc.")
+			line("Подключитесь по коду поездки или примите приглашение в Steam.")
 			button("Создать поездку в Steam",_steam_start.bind(true,0))
 			address = LineEdit.new()
-			address.placeholder_text = "Номер лобби от друга"
+			address.placeholder_text = tr("Код из 6 символов или номер лобби")
 			body.add_child(address)
-			button("Войти по номеру лобби",func(): _steam_start(false,address.text.strip_edges().to_int()))
+			button("Войти в Steam",_join_steam_code)
+			button("Продолжить поездку в Steam",_resume_steam)
 			button("Прямое подключение по IP",show_page.bind("lan"))
 			button("Назад",cancel_join)
 		"lan":
 			line("Прямое подключение",30)
 			line("До четырёх человек в одной машине. Хост ведёт, пассажиры помогают на остановках. Для прямого подключения нужен доступ к UDP-порту 27844.")
 			address = LineEdit.new()
-			address.placeholder_text = "IP-адрес водителя"
+			address.placeholder_text = tr("Код из 6 символов или IP-адрес")
 			body.add_child(address)
 			button("Вести машину • создать игру", start_host)
+			button("Продолжить поездку в сети",_resume_lan)
 			button("Сесть пассажиром • подключиться", join_host)
 			button("Назад", cancel_join)
 		"field":
 			field_menu = FieldMenu.new()
 			body.add_child(field_menu)
-			field_menu.tab_changed.connect(func(id): field_tab = id)
+			field_menu.tab_changed.connect(func(id):
+				field_tab = id
+				audio.play("pages",car._camera.global_position,-18))
 			field_menu.setup(self,field_tab)
 		"shelf":
 			line("Блокнот на полке",28)
@@ -386,7 +498,8 @@ func show_page(next:String) -> void:
 		"navigator":
 			line("Навигатор",28)
 			route_map = RouteMap.new()
-			route_map.custom_minimum_size = Vector2(570,305).min(get_viewport().get_visible_rect().size*0.62)
+			route_map.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			_navigator_layout()
 			body.add_child(route_map)
 			route_map.set_navigation(journey.navigator_mode)
 			update_map()
@@ -401,22 +514,37 @@ func show_page(next:String) -> void:
 			button("Закрыть",show_page.bind(""))
 		"actions":
 			line(OBJECT_NAMES.get(context_kind,"Взаимодействие"),30)
+			if context_kind == "encounter": line(journey.event_hint(),18)
 			if context_kind == "dashboard":
-				line(remote_status if passenger else journey.status_text())
-				var speed:float = target_speed if passenger else car.speed
-				line("%d км/ч   ·   %.2f км от АЗС" % [roundi(absf(speed)*3.6),car.position.length()/1000])
-			for id in object_actions(context_kind):
-				button(object_actions(context_kind)[id],take_action.bind(id))
+				line("").name = "DashboardStatus"
+				line("").name = "DashboardMotion"
+				_refresh_dashboard()
+			var options := object_actions(context_kind)
+			for id in options:
+				button(options[id],take_action.bind(id))
 			button("Вернуться в дорогу",show_page.bind(""))
 	notice = line(feedback, 15, AMBER)
 	var first := body.find_children("*","Button",true,false)
 	if next != "field" and not first.is_empty(): first[0].grab_focus()
 
+func _refresh_dashboard() -> void:
+	var status := body.get_node_or_null("DashboardStatus") as Label
+	if not status: return
+	status.text = remote_status if passenger else journey.status_text()
+	var speed: float = target_speed if passenger else car.speed
+	body.get_node("DashboardMotion").text = tr("%d км/ч   ·   %.2f км от АЗС") % [roundi(absf(speed)*3.6),car.position.length()/1000]
+
 func update_map() -> void:
 	if page == "field" and is_instance_valid(field_menu):
 		field_menu.update_map()
 		route_map = field_menu.map_view
-	if is_instance_valid(route_map): route_map.prival = world.prival_enabled
+	if is_instance_valid(route_map):
+		route_map.prival = world.prival_enabled
+		route_map.set_waybill(Act.waybill_pending(journey))
+		route_map.branch = remote_route if passenger else journey.route
+		route_map.destination = journey.destination
+		if world.prival_enabled:
+			route_map.square_position = world.station_transform(0)*Vector3(Town.SQUARE.x,0,Town.SQUARE.y)
 	if page == "navigator" and is_instance_valid(route_map):
 		var edge: String = remote_segment if passenger else journey.segment_id
 		var visits: Dictionary = remote_visits if passenger else journey.stop_visits
@@ -424,12 +552,16 @@ func update_map() -> void:
 		route_map.set_route(world.graph, car.global_position, car.rotation.y, edge, visits, camp_known)
 
 func message(s:String) -> void:
-	feedback = s
+	feedback = tr(s)
 	notice_seconds = 5.0
-	if is_instance_valid(notice): notice.text = s
+	if is_instance_valid(notice): notice.text = feedback
 
 func start_trip(endless:bool) -> void:
 	journey.new_game(endless)
+	var model := str(settings.get_value("player","vehicle_id","wagon"))
+	journey.vehicle_id = model if Vehicle.Config.available().has(model) else "wagon"
+	for key in journey.appearance:
+		journey.appearance[key] = clampi(int(settings.get_value("player",key,0)),0,7 if key=="face" else 5)
 	if not endless and not host_active and not passenger:
 		journey.route_seed = 107
 		Act.start(journey)
@@ -446,42 +578,73 @@ func begin() -> void:
 	car.passenger_view = passenger
 	car.remote_driver.clear()
 	if is_instance_valid(town): town.free()
+	if is_instance_valid(_parked_town): _parked_town.free()
 	world.set_prival(not passenger and not host_active and not journey.prival_act.is_empty())
 	world.trip = journey
-	world.configure(journey.route_seed,journey.endless)
+	world.configure(journey.route_seed,journey.endless,journey.legacy_stations)
+	car.configure_trip(journey)
 	car.reset_pose(journey.distance)
 	car.position.x = journey.car_x
 	car.rotation.y = journey.car_heading
+	if not journey.route_pose.is_empty() and not world.graph.ensure_edge(journey.route_pose.edge_id) and journey.route_pose.has("x") and journey.route_pose.has("z"):
+		var point := Vector3(journey.route_pose.x,0,journey.route_pose.z)
+		var nearest := ""
+		var distance := INF
+		for road_id: String in world.graph.local_edges(point,20000):
+			var curve: Curve3D = world.graph.curves[road_id]
+			var gap := point.distance_squared_to(curve.get_closest_point(point))
+			if gap<distance:
+				distance = gap
+				nearest = road_id
+		if not nearest.is_empty():
+			var curve: Curve3D = world.graph.curves[nearest]
+			journey.route_pose = {"edge_id":nearest,"arc_m":curve.get_closest_offset(point),"heading":journey.car_heading,"direction":1,"lateral_m":0.0}
 	if journey.route_pose.is_empty() or not world.graph.ensure_edge(journey.route_pose.edge_id):
 		car.restore_legacy_route(journey.segment_id)
 	else:
 		car.apply_route_pose(journey.route_pose)
 		if not passenger: car.restore_driver(journey.route_pose)
 	journey.distance = car.distance
-	update_environment(journey.route, journey.hour, journey.game_day())
+	update_environment(journey.route, journey.hour, journey.game_day(),true)
 	if not journey.route_pose.has("chassis_y"):
 		# Older slots store plan coordinates. Seat the chassis on the rebuilt road.
 		car.position.y = world.ground_height(car.position.x, car.position.z)
 		car._rest_suspension()
 	car._update_camera(1.0, false)
+	car.reset_physics_interpolation()
 	world.refresh_pickups()
 	if not passenger: update_location()
 	playing = true
+	playtest.begin()
 	autosave_time = 0
 	message("")
 	show_page("")
 	refresh()
+	car.warm_headlights()
 
 func restore_trip() -> void:
 	if journey.load_game(): begin()
 	else: message("Не удалось открыть сохранение.")
 
+func _save(background := false) -> bool:
+	if passenger: return false
+	return journey.save_game(COOP_SAVE if host_active else Journey.PERSIST_PATH,background)
+
+func _finish_pour() -> void:
+	if not playing or passenger: return
+	playtest.record("use",journey.current_stop_id)
+	audio.action("pour",car.global_position)
+	if car.driver.pouring: car.driver.hold_pour(false)
+	else: car.show_driver_action("pour")
+	if not _save(): message("Не удалось сохранить поездку.")
+	refresh()
+
 func save_trip() -> void:
 	if not passenger: update_location()
-	message("Поездка сохранена." if journey.save_game() else "Не удалось записать сохранение.")
+	message("Поездка сохранена." if _save() else "Не удалось записать сохранение.")
 
 func finish_trip() -> void:
-	if playing and not passenger and not journey.save_game():
+	if playing and not passenger and not _save():
 		message("Не удалось сохранить поездку.")
 		return
 	disconnect_game("")
@@ -493,6 +656,106 @@ func _steam_invite(id:int) -> void:
 		message("Получено приглашение Steam. Завершите поездку, чтобы принять его.")
 	else:
 		show_page("menu")
+
+func _join_steam_code() -> void:
+	if joining: return
+	var code := address.text.strip_edges().to_upper()
+	if not Session.valid(code):
+		_steam_start(false,code.to_int())
+		return
+	joining = true
+	connection_time = 0
+	steam_trip.join_code(code)
+
+func _resume_steam() -> void:
+	if joining: return
+	resume_host = true
+	_steam_start(true,0)
+
+func _resume_lan() -> void:
+	if joining: return
+	resume_host = true
+	start_host()
+
+func _profile() -> Dictionary:
+	var look := {}
+	for key in ["body","face","skin","hair"]: look[key] = int(settings.get_value("player",key,0))
+	return {"title":str(settings.get_value("player","nickname","")).strip_edges(),"look":look}
+
+func _peer_left(id: int) -> void:
+	peer_last_action.erase(id)
+	peer_keys.erase(id)
+	last_payload.erase(id)
+	if crew.erase(id): car.passengers.sync(car,crew,1)
+
+@rpc("any_peer","call_remote","reliable")
+func request_seat() -> void:
+	var peer := multiplayer.get_remote_sender_id()
+	if host_active and playing and not crew.has(peer):
+		offer_seat.rpc_id(peer,journey.inventory.trip_id)
+
+@rpc("authority","call_remote","reliable")
+func offer_seat(trip_id: String) -> void:
+	if not passenger or not SeatKeys.valid(trip_id): return
+	var profile := _profile()
+	join_seat.rpc_id(1,profile.title,profile.look,seat_keys.read(trip_id))
+
+@rpc("authority","call_remote","reliable")
+func remember_seat(trip_id: String, key: String) -> void:
+	if not passenger: return
+	if not seat_keys.remember(trip_id,key):
+		message(tr("Не удалось сохранить данные для возврата в поездку."))
+	request_snapshot.rpc_id(1)
+
+@rpc("any_peer","call_remote","reliable")
+func join_seat(title: String, look: Dictionary, key: String) -> void:
+	var peer := multiplayer.get_remote_sender_id()
+	if not host_active or not playing or crew.has(peer) or title.length()>18 or look.size()!=4: return
+	for field in ["body","face","skin","hair"]:
+		if not look.get(field) is int or look[field]<0 or look[field]>(7 if field=="face" else 5): return
+	if not key.is_empty() and not SeatKeys.valid(key): return
+	if key in peer_keys.values():
+		multiplayer.multiplayer_peer.disconnect_peer(peer)
+		return
+	var free := [0,1,2]
+	for member: Dictionary in crew.values(): free.erase(member.seat)
+	if free.is_empty(): return
+	var seat: int = free[0]
+	title = title.strip_escapes().strip_edges()
+	if title.is_empty(): title = tr("Пассажир %d") % (seat+1)
+	if key.is_empty() or not journey.inventory.has_passenger(key): key = SeatKeys.issue()
+	if not journey.inventory.register_passenger(key):
+		multiplayer.multiplayer_peer.disconnect_peer(peer)
+		return
+	peer_keys[peer] = key
+	crew[peer] = {"title":title,"seat":seat,"look":look}
+	_sync_crew()
+	remember_seat.rpc_id(peer,journey.inventory.trip_id,key)
+
+func _sync_crew() -> void:
+	crew[1].look = journey.appearance
+	crew[1].outfit = journey.inventory.outfit()
+	for peer: int in peer_keys:
+		crew[peer].outfit = journey.inventory.passenger_outfit(peer_keys[peer])
+	car.passengers.sync(car,crew,1)
+
+func _begin_host() -> void:
+	host_active = true
+	var profile := _profile()
+	profile.seat = -1
+	if profile.title.is_empty(): profile.title = tr("Водитель")
+	crew = {1:profile}
+	if resume_host:
+		resume_host = false
+		if not journey.load_game(COOP_SAVE):
+			disconnect_game("Не удалось открыть сохранение.")
+			return
+		journey.inventory.enable_coop(false)
+		begin()
+	else:
+		start_trip(false)
+		journey.inventory.enable_coop(true)
+	_sync_crew()
 
 func _steam_start(driver:bool, id:int) -> void:
 	if joining or playing: return
@@ -510,23 +773,32 @@ func _steam_ready(peer:MultiplayerPeer, driver:bool) -> void:
 	multiplayer.multiplayer_peer = peer
 	if driver:
 		joining = false
-		host_active = true
-		start_trip(false)
-		message("Поездка создана. Esc → Пригласить друга в Steam.")
+		_begin_host()
+		if host_active: message(tr("Код поездки · %s") % steam_trip.session_code)
 	else:
 		connection_time = 0
 
 func disconnect_game(note:String) -> void:
+	journey.finish_save()
+	audio.stop()
+	discovery.close()
+	resume_host = false
 	joining = false
 	passenger = false
 	host_active = false
 	playing = false
 	peer_last_action.clear()
+	peer_keys.clear()
+	last_payload.clear()
+	crew.clear()
+	car.passengers.sync(car,crew,1)
+	car.passengers.set_hands([])
 	if multiplayer.multiplayer_peer:
 		multiplayer.multiplayer_peer.close()
 		multiplayer.multiplayer_peer = null
 	steam_trip.leave()
-	feedback = note
+	World.Weather.real_seconds_per_game_minute = float(settings.get_value("time","scale",2.0))
+	feedback = tr(note)
 	show_page("menu")
 
 func cancel_join() -> void:
@@ -536,15 +808,25 @@ func start_host() -> void:
 	if joining: return
 	var peer := ENetMultiplayerPeer.new()
 	if peer.create_server(PORT, 3) != OK:
+		resume_host = false
 		message("Не удалось открыть порт.")
 		return
 	multiplayer.multiplayer_peer = peer
-	host_active = true
-	start_trip(false)
+	_begin_host()
+	if host_active and discovery.host(): message(tr("Код поездки · %s") % discovery.code)
 
 func join_host() -> void:
 	if joining: return
 	var addr := address.text.strip_edges()
+	if Session.valid(addr.to_upper()):
+		joining = discovery.search(addr.to_upper())
+		connection_time = 0
+		message("Ищем поездку…" if joining else "Ошибка подключения")
+		return
+	_join_address(addr)
+
+func _join_address(addr: String) -> void:
+	joining = false
 	if addr.is_empty():
 		message("Введите IP-адрес водителя.")
 		return
@@ -568,7 +850,7 @@ func _connected() -> void:
 	remote_visits.clear()
 	remote_camp_known = false
 	begin()
-	request_snapshot.rpc_id(1)
+	request_seat.rpc_id(1)
 
 func take_action(id:String) -> void:
 	var kind := context_kind if page == "actions" else field_tab
@@ -582,27 +864,37 @@ func cabin_access(id:String) -> bool:
 
 func dispatch_action(kind:String,id:String) -> void:
 	if not object_actions(kind).has(id): return
+	if page!="":
+		playtest.action(id,journey.current_stop_id)
+		audio.action(id,car._camera.global_position)
 	if id == "forecast":
 		show_page("forecast")
 		return
 	if passenger:
-		request_action.rpc_id(1,kind,id)
+		request_action.rpc_id(1,kind,id,journey.inventory.revision)
 	else:
 		apply_action(kind,id)
 
-func apply_action(kind:String,id:String) -> void:
+func apply_action(kind:String,id:String, local := true) -> void:
 	if kind == "backpack" and id.begins_with("use_"):
 		message(StopMemory.use(journey,id.trim_prefix("use_")))
-		if not journey.save_game(): message("Не удалось сохранить поездку.")
+		if not _save(): message("Не удалось сохранить поездку.")
 		if page == "field": field_menu.refresh()
 		refresh()
 		return
 	if journey.field_actions(kind).has(id):
-		if not journey.perform_field_action(kind,id): return
+		var changed: bool = journey.perform_field_action(kind,id)
+		if not journey.item_feedback.is_empty(): message(journey.item_feedback)
+		if not changed: return
+		if local and not journey.item_animation.is_empty():
+			if page=="field" and id.begins_with("kit/consume/"): show_page("")
+			car.show_driver_action(journey.item_animation,id)
+		elif local and id in ["open_navigator","open_notebook","kit/heat","kit/load"]:
+			car.driver.play_action(id)
 		if id in ["open_navigator","open_notebook"]:
 			show_page("navigator" if id == "open_navigator" else "shelf")
 		else:
-			if not journey.save_game(): message("Не удалось сохранить поездку.")
+			if not _save(): message("Не удалось сохранить поездку.")
 			if page == "field": field_menu.refresh()
 			else: show_page(page)
 		refresh()
@@ -610,13 +902,13 @@ func apply_action(kind:String,id:String) -> void:
 
 func pack_text() -> String:
 	var contents := PackedStringArray([journey.needs_text(),
-		"Продукты  ×%d      Вода  ×%d      Похлёбка  ×%d" % [journey.food,journey.water,journey.meals],
-		"Лом  ×%d      Запчасти  ×%d" % [journey.scrap,journey.parts],
-		"Монеты  ×%d      Жетоны  ×%d" % [journey.coins,journey.tokens],
-		"Фотоаппарат  ·  Походная рация"
+		tr("Продукты  ×%d      Вода  ×%d      Похлёбка  ×%d") % [journey.food,journey.water,journey.meals],
+		tr("Лом  ×%d      Запчасти  ×%d") % [journey.scrap,journey.parts],
+		tr("Монеты  ×%d      Жетоны  ×%d") % [journey.coins,journey.tokens],
+		tr("Фотоаппарат  ·  Походная рация")
 	])
-	if journey.held_fuel > 0: contents.append("В руках канистра · %.1f%% бака" % journey.held_fuel)
-	if journey.parcel_destination >= 0: contents.append("Посылка до остановки №%d" % journey.parcel_destination)
+	if journey.held_fuel > 0: contents.append(tr("В руках канистра · %.1f%% бака") % journey.held_fuel)
+	if journey.parcel_destination >= 0: contents.append(tr("Посылка до остановки №%d") % journey.parcel_destination)
 	if journey.field_pack_slots() > 0: contents.append(journey.field_pack_text())
 	var cargo := Act.cargo_text(journey)
 	if not cargo.is_empty(): contents.append(cargo)
@@ -633,7 +925,7 @@ func object_actions(kind:String) -> Dictionary:
 	if kind == "backpack":
 		for item_id: String in journey.found_items:
 			choices["use_"+item_id] = Catalog.label(item_id)+" · "+Catalog.purpose(item_id)
-	if kind in ["dashboard","backpack"]: choices.forecast = "Рация · прогноз по курсу"
+	if kind in ["dashboard","backpack"]: choices.forecast = tr("Рация · прогноз по курсу")
 	return choices
 
 func open_object(kind:String, target:Node3D = null) -> void:
@@ -673,17 +965,17 @@ func update_location() -> void:
 func dialogue_choices() -> Dictionary:
 	if speaker.kind != "traveler": return journey.camp_choices()
 	var choices := {}
-	if world.prival_enabled and not journey.prival_act.get("cargo",false): return {"leave":"До встречи."}
+	if world.prival_enabled and not journey.prival_act.get("cargo",false): return {"leave":tr("До встречи.")}
 	if Act.waybill_pending(journey):
 		if journey.stop_number()==1 and journey.actions().has("deliver"):
-			choices.deliver = "Показать сопроводительный лист"
-		choices.leave = "До встречи."
+			choices.deliver = tr("Показать сопроводительный лист")
+		choices.leave = tr("До встречи.")
 		return choices
 	var available: Dictionary = journey.actions()
 	for id: String in ["talk","deliver","arrive"]:
-		if speaker_chapter == journey.chapter and available.has(id): choices[id] = "Я помогу." if id == "talk" else available[id]
-	choices.road_story = "Как вам дорога?"
-	choices.leave = "До встречи."
+		if speaker_chapter == journey.chapter and available.has(id): choices[id] = tr("Я помогу.") if id == "talk" else available[id]
+	choices.road_story = tr("Как вам дорога?")
+	choices.leave = tr("До встречи.")
 	return choices
 
 func choose_reply(id:String) -> void:
@@ -692,13 +984,15 @@ func choose_reply(id:String) -> void:
 		show_page("")
 		return
 	if id == "leave":
+		car.driver.play_action("wave")
 		show_page("")
 	elif id == "road_story" and speaker.kind == "traveler":
-		dialogue_answer = speaker.road_story(speaker_chapter)
+		car.driver.play_action("read")
+		dialogue_answer = speaker.road_story(speaker_chapter,journey)
 		show_page("dialogue")
 	elif dialogue_choices().has(id):
 		dialogue_answer = journey.act(id) if speaker.kind == "traveler" else journey.camp_reply(id)
-		if not journey.save_game(): message("Не удалось сохранить поездку.")
+		if not _save(): message("Не удалось сохранить поездку.")
 		show_page("dialogue")
 	refresh()
 
@@ -712,30 +1006,59 @@ func local_action(id:String, animate_driver := true) -> void:
 	message(result)
 	if playing:
 		update_location()
-		journey.save_game()
+		if not _save(): message(tr("Не удалось сохранить поездку."))
 	if animate_driver and id in ["eat","drink","rest","tea"]:
 		show_page("")
 		car.show_driver_action(id)
-	elif page == "field": field_menu.refresh()
-	else: show_page(page)
+	else:
+		if animate_driver: car.driver.play_action(id)
+		if page == "field": field_menu.refresh()
+		else: show_page(page)
 	refresh()
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func request_action(kind:String,id:String) -> void:
+func request_action(kind:String,id:String,revision:int) -> void:
+	if not host_active or not playing or revision<0 or kind.length()>256 or id.length()>64: return
 	var sender := multiplayer.get_remote_sender_id()
+	if not peer_keys.has(sender): return
 	var now := Time.get_ticks_msec()
-	if not host_active or not playing or id.length() > 64 or now - int(peer_last_action.get(sender,-1000)) < 250: return
-	if kind not in ["backpack","dashboard","navigator","craft","pet"] or not object_actions(kind).has(id): return
+	if now - int(peer_last_action.get(sender,-1000)) < 250: return
+	if kind.begins_with("slot:"):
+		if id=="collect": _collect_shared(kind,revision,sender)
+		return
+	if revision!=journey.inventory.revision: return
+	if kind not in ["backpack","dashboard","navigator","craft","pet","clothing"]: return
 	if kind == "navigator" and not journey.field_actions("dashboard").has("open_navigator"): return
 	if absf(car.speed)>0.5 and id not in ["open_notebook","open_navigator","nav_course","nav_junctions","nav_marks"]: return
-	peer_last_action[sender] = now
 	if id in ["open_notebook","open_navigator"]:
+		if kind != "dashboard" or not journey.field_actions(kind).has(id): return
+		peer_last_action[sender] = now
 		open_cabin_page.rpc_id(sender,id)
 		return
-	if journey.field_actions(kind).has(id) or (kind == "backpack" and id.begins_with("use_")): apply_action(kind,id)
-	else: local_action(id,false)
-	action_feedback.rpc_id(sender, feedback)
+	var result: Dictionary = journey.inventory.with_passenger(peer_keys[sender],_act_for_rider.bind(kind,id))
+	if result.is_empty(): return
+	peer_last_action[sender] = now
+	if id == "photo": Album.capture(get_viewport(),hud,"%d/%d" % [journey.route,journey.stop_number()])
+	if id == "rescue": car.reset_pose(journey.distance)
+	update_location()
+	_finish_rider_action(sender,result.note)
+
+func _act_for_rider(kind: String, id: String) -> Dictionary:
+	if not object_actions(kind).has(id) or id == "forecast": return {}
+	if kind == "backpack" and id.begins_with("use_"):
+		return {"note":StopMemory.use(journey,id.trim_prefix("use_"))}
+	if journey.field_actions(kind).has(id):
+		if not journey.perform_field_action(kind,id): return {}
+		return {"note":journey.item_feedback}
+	return {"note":journey.act(id)}
+
+func _finish_rider_action(sender: int, note: String) -> void:
+	if not _save(): message(tr("Не удалось сохранить поездку."))
+	_sync_crew()
+	if page == "field": field_menu.refresh()
+	refresh()
+	action_feedback.rpc_id(sender,note)
 
 @rpc("authority","call_remote","reliable")
 func open_cabin_page(id:String) -> void:
@@ -747,48 +1070,96 @@ func action_feedback(note:String) -> void:
 
 # A passenger can help with the find the driver is actually examining.
 # The same ray, slot identity and revision are checked again on the host.
-func shared_find() -> Dictionary:
-	if not playing or not car.on_foot or page != "" or absf(car.speed)>0.5: return {}
+func _shared_target() -> Node3D:
+	if not playing or not car.on_foot or page != "" or absf(car.speed)>0.5: return null
 	var target = Station.select(car,journey)
-	if not target or target.kind != "pickup": return {}
+	if not target or target.kind!="pickup" or target.get_parent().item.is_empty(): return null
+	return target
+
+func shared_find() -> Dictionary:
+	var target := _shared_target()
+	if not target: return {}
 	var slot = target.get_parent()
-	if slot.item.is_empty(): return {}
 	return {"key":slot.key,"revision":slot.revision(journey),"label":slot.label(journey)}
 
-@rpc("any_peer","call_remote","reliable")
-func request_find(key: String, revision: int) -> void:
-	if not host_active or key.length()>256: return
-	var offer := shared_find()
-	if offer.get("key","") != key or offer.get("revision",-1) != revision or offer.is_empty(): return
-	var target = Station.select(car,journey)
-	target.interact(car,"collect/%d"%revision)
-	if not journey.save_game(): message("Не удалось сохранить поездку.")
-	action_feedback.rpc_id(multiplayer.get_remote_sender_id(),target.feedback)
+func _collect_shared(key: String, revision: int, sender: int) -> void:
+	var target := _shared_target()
+	if not target: return
+	var slot = target.get_parent()
+	if slot.key!=key or slot.revision(journey)!=revision: return
+	peer_last_action[sender] = Time.get_ticks_msec()
+	var collect := Callable(target,"interact").bind(Station.context(car,journey),"collect/%d"%revision)
+	var note: String = journey.inventory.with_passenger(peer_keys[sender],collect)
+	_finish_rider_action(sender,note)
 
 func route_snapshot() -> Dictionary:
 	snapshot_sequence += 1
 	return {"sequence":snapshot_sequence, "seed":journey.route_seed, "endless":journey.endless,"pose":car.route_pose(),
 		"stop_id":journey.current_stop_id, "distance":journey.distance, "speed":car.speed,
 		"route":journey.route, "hour":journey.hour,"day":journey.game_day(),
-		"absolute_minutes":journey.absolute_minutes(),"elapsed":journey.elapsed,"driver":car.driver_state()}
+		"clock_scale":World.Weather.real_seconds_per_game_minute,"absolute_minutes":journey.absolute_minutes(),"elapsed":journey.elapsed,"driver":car.driver_state()}
 
-func trip_details() -> Dictionary:
+func trip_details(peer: int) -> Dictionary:
+	if not peer_keys.has(peer): return {}
+	var details: Dictionary = journey.inventory.with_passenger(peer_keys[peer],_rider_details.bind(peer,shared_find()))
+	var hands := []
+	if car.on_foot:
+		for stack in journey.inventory.stacks:
+			if stack.place == "hand": hands.append(stack.id.get_slice("@",0))
+	details.hands = hands
+	return details
+
+func _rider_details(peer: int, find: Dictionary) -> Dictionary:
+	var equipment: Dictionary = journey.field_snapshot()
+	equipment.appearance = crew[peer].look.duplicate()
+	for stack: Dictionary in equipment.inventory.stacks:
+		if stack.has("freshness"): stack.freshness = ceilf(stack.freshness*1000.0)/1000.0
+		if stack.has("temperature"): stack.temperature = snappedf(stack.temperature,.1)
+	equipment.inventory.mood = snappedf(equipment.inventory.mood,.01)
 	var shared := {}
 	for key in SHARED_FIELDS: shared[key] = journey.get(key)
+	shared.dirt = roundf(journey.dirt)
+	shared.mud = roundf(journey.mud)
 	for key in ["energy","satiety","hydration","restedness"]:
 		shared[key] = snappedf(journey.get(key),0.1)
-	return {"find":shared_find(),"stop_changes":journey.stop_changes.duplicate(true),"found_items":journey.found_items.duplicate(),"equipment":journey.field_snapshot(),"shared":shared.duplicate(true),"camp":[journey.camp_distance,journey.camp_route,journey.workshop,journey.garden],
+	return {"crew":crew.duplicate(true),"find":find,"stop_changes":journey.stop_changes.duplicate(true),"found_items":journey.found_items.duplicate(),"equipment":equipment,"shared":shared.duplicate(true),"camp":[journey.camp_distance,journey.camp_route,journey.workshop,journey.garden],
 		"discoveries":journey.discoveries.duplicate(), "gathered":journey.gathered.duplicate(), "pack":pack_text(), "status":journey.status_text(), "choices":menu_actions() if absf(car.speed)<0.5 else {},
 		"journal":journey.journal_text(), "look":appearance_data(), "visits":journey.stop_visits.duplicate(),
+		"legacy_stations":journey.legacy_stations,
 		"camp_known":journey.camp_stories.has(world.camp_id())}
 
 @rpc("any_peer", "call_remote", "reliable")
 func request_snapshot() -> void:
-	if host_active:
-		initial_snapshot.rpc_id(multiplayer.get_remote_sender_id(), route_snapshot(), trip_details())
+	var peer := multiplayer.get_remote_sender_id()
+	if host_active and peer_keys.has(peer):
+		last_payload[peer] = trip_details(peer)
+		initial_snapshot.rpc_id(peer,route_snapshot(),last_payload[peer])
+
+static func _changed_fields(previous: Dictionary, current: Dictionary) -> Dictionary:
+	var patch := {}
+	for field in current:
+		if not previous.has(field) or previous[field] != current[field]:
+			patch[field] = current[field]
+	return patch
+
+func _send_snapshots() -> void:
+	_sync_crew()
+	var state := route_snapshot()
+	for peer: int in multiplayer.get_peers():
+		if not last_payload.has(peer): continue
+		snapshot.rpc_id(peer,state)
+		var details := trip_details(peer)
+		var patch := _changed_fields(last_payload[peer],details)
+		if patch.is_empty(): continue
+		if patch.has("shared"):
+			patch.shared = _changed_fields(last_payload[peer].shared,details.shared)
+			if patch.shared.has("dirt"): patch.shared.mud = details.shared.mud
+		last_payload[peer] = details
+		sync_details.rpc_id(peer,patch)
 
 @rpc("authority", "call_remote", "reliable", 1)
 func initial_snapshot(state: Dictionary, details: Dictionary) -> void:
+	if passenger: journey.legacy_stations = details.get("legacy_stations",{})
 	snapshot(state)
 	sync_details(details)
 
@@ -796,7 +1167,9 @@ func initial_snapshot(state: Dictionary, details: Dictionary) -> void:
 func snapshot(state: Dictionary) -> void:
 	if not passenger or state.sequence <= last_snapshot: return
 	last_snapshot = state.sequence
-	world.configure(state.seed,state.endless)
+	if state.get("clock_scale") in [1.0,2.0,5.0] and World.Weather.real_seconds_per_game_minute!=state.clock_scale:
+		World.Weather.real_seconds_per_game_minute = state.clock_scale
+	world.configure(state.seed,state.endless,journey.legacy_stations)
 	car.apply_route_pose(state.pose)
 	remote_segment = state.pose.edge_id
 	remote_stop_id = state.stop_id
@@ -809,67 +1182,96 @@ func snapshot(state: Dictionary) -> void:
 		remote_day = floori(state.absolute_minutes/1440.0)
 		remote_hour = fposmod(state.absolute_minutes,1440.0)/60.0
 	journey.route_seed = state.seed
+	journey.current_stop_id = state.stop_id
+	journey.endless = state.endless
 	journey.route = remote_route
 	journey.distance = remote_distance
+	journey.drive_speed = absf(target_speed)
 	journey.hour = remote_hour
 	journey.elapsed = state.get("elapsed",remote_day*24.0+remote_hour)
-	update_environment(remote_route, remote_hour, remote_day)
+	journey.route_pose = state.pose
 	car.remote_driver = state.get("driver",{})
+	journey.set_meta("driver_prone",car.remote_driver.get("frozen",false))
+	update_environment(remote_route, remote_hour, remote_day)
 
 @rpc("authority", "call_remote", "reliable", 1)
 func sync_details(details: Dictionary) -> void:
 	if not passenger: return
-	var equipment_changed:bool = journey.field_snapshot() != details.equipment
-	journey.apply_field_snapshot(details.equipment)
-	var shared_changed := false
-	for key in SHARED_FIELDS + ["energy","satiety","hydration","restedness"]:
-		if not details.shared.has(key): continue
-		if journey.get(key) != details.shared[key]: shared_changed = true
-		journey.set(key,details.shared[key])
-	look_state = details.look
-	remote_find = details.get("find",{})
-	var changes: Dictionary = details.get("stop_changes",{})
-	var finds: Dictionary = details.get("found_items",{})
-	if journey.stop_changes != changes or journey.found_items != finds or journey.gathered != details.gathered or journey.discoveries != details.discoveries:
-		journey.stop_changes = changes
-		journey.found_items = finds
-		journey.discoveries = details.discoveries
-		journey.gathered = details.gathered
-		world.refresh_pickups()
-	world.callv("set_camp",details.camp)
-	remote_status = details.status
-	var changed: bool = details.choices != remote_actions or details.pack != remote_pack
-	remote_pack = details.pack
-	remote_actions = details.choices
-	remote_journal = details.journal
-	remote_visits = details.visits
-	remote_camp_known = details.camp_known
-	if page == "field" and (changed or shared_changed or equipment_changed): field_menu.refresh()
-	elif page in ["actions","navigator","shelf"] and (changed or equipment_changed): show_page(page)
+	var reconfigure := false
+	if details.has("equipment"):
+		reconfigure = journey.vehicle_id != details.equipment.vehicle_id or journey.appearance!=details.equipment.appearance
+		if not journey.apply_field_snapshot(details.equipment): return
+		if reconfigure: car.configure_trip(journey)
+	if details.has("hands"): car.passengers.set_hands(details.hands)
+	if details.has("crew"):
+		car.passengers.sync(car,details.crew,multiplayer.get_unique_id())
+	if details.has("shared"):
+		for key in SHARED_FIELDS + ["energy","satiety","hydration","restedness"]:
+			if details.shared.has(key): journey.set(key,details.shared[key])
+	var pickups_changed := false
+	for field in ["stop_changes","found_items","discoveries","gathered"]:
+		if details.has(field):
+			journey.set(field,details[field])
+			pickups_changed = true
+	if pickups_changed: world.refresh_pickups()
+	if details.has("camp"): world.callv("set_camp",details.camp)
+	look_state = details.get("look",look_state)
+	remote_find = details.get("find",remote_find)
+	remote_status = details.get("status",remote_status)
+	remote_pack = details.get("pack",remote_pack)
+	remote_actions = details.get("choices",remote_actions)
+	remote_journal = details.get("journal",remote_journal)
+	remote_visits = details.get("visits",remote_visits)
+	remote_camp_known = details.get("camp_known",remote_camp_known)
+	var changed := details.has("choices") or details.has("pack") or details.has("equipment")
+	if page == "field" and (changed or details.has("shared")): field_menu.refresh()
+	elif page in ["actions","navigator","shelf"] and changed: show_page(page)
+	elif page == "actions" and context_kind == "dashboard": _refresh_dashboard()
 
 func appearance_data() -> Array:
-	return [journey.paint_index, roundi(journey.dirt), journey.pet, journey.music, int(journey.hour), journey.interior_level, world.last_weather, roundi(journey.fuel)]
+	return [journey.paint_index, roundi(journey.dirt), journey.pet, journey.music, floorf(journey.hour*60.0)/60.0, journey.interior_level, world.last_weather, roundi(journey.fuel)]
 
-func update_environment(route:int, hour:float, day:int) -> void:
+func update_environment(route:int, hour:float, day:int, initial := false) -> void:
 	var observer: Vector3 = car.to_global(car._walk_pos) if car.on_foot else car.global_position
 	var forward: Vector3 = -car.global_basis.z
 	var heading := Vector2(forward.x,forward.z)
-	world.update_world(-observer.z, route, hour, observer.x, day, heading)
+	world.rain_shelter = 0.0 if initial else car.shelter
+	if initial: world.update_world(-observer.z,route,hour,observer.x,day,heading)
+	else: world.stream_world(-observer.z,route,hour,observer.x,day,heading)
 	if world.prival_enabled:
 		var near_town := Vector2(observer.x,observer.z).length() < (420.0 if is_instance_valid(town) else 330.0)
 		if near_town:
+			if is_instance_valid(_parked_town):
+				town = _parked_town
+				_parked_town = null
+				town.process_mode = Node.PROCESS_MODE_INHERIT
+				town.show()
 			if not is_instance_valid(town):
 				town = Town.new()
 				world.add_child(town)
 				town.setup(world,journey,car)
 				preload("res://scripts/prival/roadside.gd").furnish(town)
 			town.update_hour(hour)
-		elif is_instance_valid(town): town.free()
+		elif is_instance_valid(town):
+			town.hide()
+			town.process_mode = Node.PROCESS_MODE_DISABLED
+			_parked_town = town
+			town = null
 	journey.observer_xz = Vector2(observer.x,observer.z)
+	world.walker_xz = Vector2.INF
+	world.walker_visibility = 0.0
+	if passenger and car.remote_driver.get("walking",false):
+		var walker: Vector3 = car.to_global(car.remote_driver.position)
+		world.walker_xz = Vector2(walker.x,walker.z)
+		world.walker_visibility = car.remote_driver.get("visibility",0.0)
+	elif car.on_foot:
+		world.walker_xz = journey.observer_xz
+		world.walker_visibility = journey.inventory.protection("visibility")
 	car.set_environment_sample(world.environment_sample,journey.tires,journey.tire_type)
 
 func refresh() -> void:
 	cabin_items.sync(car,journey)
+	if page == "actions" and context_kind == "dashboard": _refresh_dashboard()
 	update_map()
 	if playing:
 		car.callv("sync_appearance", look_state if passenger else appearance_data())
@@ -878,11 +1280,11 @@ func refresh() -> void:
 			car.speed_limit_factor = journey.speed_factor()
 			world.set_camp(journey.camp_distance,journey.camp_route,journey.workshop,journey.garden)
 	var heading:float = wrapf(rad_to_deg(-car.rotation.y),0,360)
-	road.text = "%s %03d°" % [["С","СВ","В","ЮВ","Ю","ЮЗ","З","СЗ"][roundi(heading/45)%8],roundi(heading)%360]
+	road.text = "%s %03d°" % [tr(["С","СВ","В","ЮВ","Ю","ЮЗ","З","СЗ"][roundi(heading/45)%8]),roundi(heading)%360]
 	var warnings := PackedStringArray()
-	if journey.fuel < 20: warnings.append("Мало топлива")
-	if journey.oil < 25: warnings.append("Проверьте масло")
-	if journey.tires < 25: warnings.append("Износ шин")
+	if journey.fuel < 20: warnings.append(tr("Мало топлива"))
+	if journey.oil < 25: warnings.append(tr("Проверьте масло"))
+	if journey.tires < 25: warnings.append(tr("Износ шин"))
 	resources.text = "   ·   ".join(warnings)
 	hint.text = ""
 	object_hint.hide()
@@ -891,11 +1293,11 @@ func refresh() -> void:
 		if not context.is_empty():
 			if context.actions.size():
 				var primary: Dictionary = context.actions[0]
-				hint.text = "%s  %s" % [primary.icon,primary.label]
+				hint.text = "%s  %s" % [primary.icon,tr(primary.label)]
 				if not learned.has(context.kind):
-					hint.text += "   ·   E / Y"
-					if context.actions.size()>1: hint.text += " Удерживайте для выбора"
-			else: hint.text = context.label
+					hint.text += "   ·   %s / Y" % _binding("rw_use")
+					if context.actions.size()>1: hint.text += tr(" Удерживайте для выбора")
+			else: hint.text = tr(context.label)
 		if not context.is_empty() and car.on_foot and not passenger and not interaction.is_menu_open():
 			var point: Vector3 = context.target.global_position
 			if not car._camera.is_position_behind(point):
@@ -905,8 +1307,8 @@ func refresh() -> void:
 				object_hint.position = (car._camera.unproject_position(point) + Vector2(12,-36)).clamp(Vector2.ZERO,(bounds-object_hint.size).max(Vector2.ZERO))
 				object_hint.show()
 				hint.text = ""
-		if not learned.has("field"): hint.text += "    ·    TAB / X · Полевое меню"
-		if feedback != "": hint.text += "    ·    " + feedback
+		if not learned.has("field"): hint.text += tr("    ·    %s / X · Полевое меню") % _binding("rw_field").to_upper()
+		if feedback != "": hint.text += "\n" + feedback
 
 func _physics_process(delta:float) -> void:
 	if notice_seconds > 0 and page == "":
@@ -918,38 +1320,38 @@ func _physics_process(delta:float) -> void:
 	if playing and passenger:
 		car.sync_passenger_pose(target_speed,page == "" and not interaction.is_holding())
 	elif playing:
+		car.driver.hold_pour(interaction._pouring)
 		var was_exiting:bool = car.exit_pending
 		car.travel_budget = journey.remaining_range()
 		var step:float = car.drive(delta,page in ["","dialogue"] and (journey.fuel > 0 or car.on_foot or car.exit_pending), page == "" and not interaction.is_menu_open())
 		if was_exiting and not car.exit_pending:
-			if car.on_foot: face_car()
+			if car.on_foot:
+				face_car()
+				playtest.record("exit",journey.current_stop_id)
 			else: message("Водительская дверь заблокирована.")
+		journey.drive_speed = absf(car.speed)
 		if not car.on_foot and car.traveled_length > 0:
 			journey.travel(step,car.traveled_length,false)
 		if page in ["","dialogue","actions","field","forecast","navigator","shelf"]:
-			# One game minute per five real seconds, including parking and walking.
-			journey._advance_clock(delta / 300.0)
+			journey._advance_clock(delta/(60.0*World.Weather.real_seconds_per_game_minute))
 
 		update_location()
 		if page == "dialogue" and (not is_instance_valid(speaker) or car._camera.global_position.distance_to(speaker.global_position) > 3.8):
 			show_page("")
 		update_environment(journey.route, journey.hour, journey.game_day())
+		if not journey.finish_save(false): message(tr("Не удалось сохранить поездку."))
 		autosave_time += delta
 		if autosave_time >= 60:
 			autosave_time = 0
-			journey.save_game()
+			_save(true)
 		net_tick += delta
 		if host_active and net_tick >= 0.2:
 			net_tick = 0
-			if not multiplayer.get_peers().is_empty():
-				snapshot.rpc(route_snapshot())
-				var details := trip_details()
-				if details != last_payload:
-					last_payload = details
-					sync_details.rpc(details)
+			if crew.size()>1: _send_snapshots()
 	else: car.drive(delta,false)
 	hud_tick += delta
-	if hud_tick >= 0.2:
+	if hud_tick >= 1.0/16.0:
+		if playing: audio.update(car,world.environment_sample,hud_tick,journey.hour)
 		hud_tick = 0
 		refresh()
 
@@ -960,35 +1362,56 @@ func face_car() -> void:
 
 func _notification(what:int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and playing and not passenger:
-		journey.save_game()
+		_save()
+
+func _exit_tree() -> void:
+	journey.finish_save()
 
 func descriptor(id:String,label:String,icon:String) -> Dictionary:
-	return {"id":id,"label":label,"icon":icon}
+	return {"id":id,"label":tr(label),"icon":icon}
 
 func resolve_interaction() -> Dictionary:
 	if not playing or page != "" or car.exit_pending: return {}
+	if not passenger and car.driver.active_action.begins_with("sleep_"): return {}
 	var target:Node = car
 	var kind := "dashboard"
-	var title := "Приборная панель"
+	var title := tr("Приборная панель")
 	var actions := []
 	if passenger or not car.on_foot:
 		if passenger and not remote_find.is_empty():
-			actions.append(descriptor("assist/%d/%s"%[remote_find.revision,remote_find.key],"Взять вместе · "+str(remote_find.label),"＋"))
+			actions.append(descriptor("assist/%d/%s"%[remote_find.revision,remote_find.key],tr("Взять вместе · %s") % remote_find.label,"＋"))
 		if not passenger:
 			actions.append(descriptor("exit","Остановиться и выйти","◇"))
 			if absf(car.speed)<0.1: actions.append(descriptor("sleep/car","Отдохнуть в машине","☾"))
 		actions.append(descriptor("panel","Открыть панель","◇"))
+		if journey.music.is_empty(): actions.append(descriptor("radio","Выключить радио" if radio else "Включить радио","◈"))
 	else:
 		target = Station.select(car,journey)
+		if not target or target.kind=="board":
+			var part: Node3D = car.aimed_service_part()
+			if part:
+				var wheel: int = car._wheels.find(part)
+				var available_parts := object_actions("board")
+				var ids := ["service"] if wheel<0 else ["kit/spare/%d"%wheel,"kit/patch/%d"%wheel,"kit/inflate/%d"%wheel]
+				for id: String in ids:
+					if available_parts.has(id): actions.append(descriptor(id,available_parts[id],"◇"))
+				if not actions.is_empty():
+					title = tr("Автомобиль") if wheel<0 else tr(journey.WHEEL_NAMES[wheel])
+					return {"target":part,"kind":"board","label":title,"actions":actions}
 		if not is_instance_valid(target): return {}
 		kind = target.kind
-		title = OBJECT_NAMES.get(kind,target.interaction_prompt().get_slice(" · ",0))
-		actions = target.get_actions()
+		var ctx := Station.context(car,journey)
+		actions = target.get_actions(ctx)
+		var prompt: String = target.interaction_prompt(ctx) if actions.is_empty() else ""
+		title = tr(OBJECT_NAMES[kind]) if OBJECT_NAMES.has(kind) else target.interaction_title(ctx)
 		if kind == "visit_stop" and target.stop_id == "lodge:%d:farm"%journey.route_seed and not Act.options(journey,"farm_mail").is_empty():
 			actions.push_front(descriptor("prival/farm_mail","Передать почту Веры","✉"))
-		if actions.is_empty() and not target.interaction_prompt().is_empty():
-			actions.append(descriptor("inspect",target.interaction_prompt(),"◇"))
+		if actions.is_empty() and not prompt.is_empty(): actions.append(descriptor("inspect",prompt,"◇"))
 	var available := object_actions(kind)
+	for choice: Dictionary in actions: available.erase(choice.id)
+	if kind=="pump" and target.action_for(Station.context(car,journey))=="far":
+		for option: String in available.keys():
+			if option.begins_with("kit/fill/"): available.erase(option)
 	var aimed: String = cabin_items.aimed_action(car._camera) if kind == "dashboard" else ""
 	for id in available:
 		var entry := descriptor(id,available[id],"◇")
@@ -1003,9 +1426,12 @@ func execute_interaction(context:Dictionary,id:String) -> void:
 	if current.is_empty() or current.target != context.target or current.kind != context.kind: return
 	if not current.actions.any(func(a): return a.id == id): return
 	learned[current.kind] = true
+	playtest.record("use",journey.current_stop_id)
+	playtest.action(id,journey.current_stop_id)
+	audio.action(id,current.target.global_position)
 	var selected = current.target
 	if passenger and id.begins_with("assist/") and not remote_find.is_empty():
-		request_find.rpc_id(1,remote_find.key,remote_find.revision)
+		request_action.rpc_id(1,remote_find.key,"collect",remote_find.revision)
 		return
 	if id.begins_with("sleep/"):
 		open_sleep(id.get_slice("/",1), car if id=="sleep/car" else selected)
@@ -1013,33 +1439,42 @@ func execute_interaction(context:Dictionary,id:String) -> void:
 	if id.begins_with("prival/"):
 		place_target = selected
 		place_id = id.get_slice("/",1)
+		if Town.NAMES.has(place_id): car.driver.play_action("greet")
 		place_reply = ""
 		show_page("prival")
 		return
 	match id:
 		"exit":
 			if not car.toggle_foot(): message("Водительская дверь заблокирована.")
-			elif car.on_foot: face_car()
+			elif car.on_foot:
+				face_car()
+				playtest.record("exit",journey.current_stop_id)
 			else: message("Тормозим для выхода…")
-		"inspect": message(selected.interaction_prompt())
+		"inspect": message(selected.interaction_prompt(Station.context(car,journey)))
 		"panel": open_object("dashboard")
+		"radio":
+			radio = not radio
+			car.set_radio(radio)
 		_:
-			if selected.has_method("get_actions") and selected.get_actions().any(func(a): return a.id == id):
-				var before_rest: float = journey.elapsed
-				selected.interact(car,id)
-				if id == "fire" and journey.elapsed > before_rest: car.show_driver_action("rest")
-				match selected.action:
+			if selected.has_method("get_actions") and selected.get_actions(Station.context(car,journey)).any(func(a): return a.id == id):
+				journey.item_animation = ""
+				var reply: String = selected.interact(Station.context(car,journey),id)
+				if id == "board": update_location()
+				if not reply.is_empty() and selected.kind!="local_story": message(reply)
+				if not journey.item_animation.is_empty(): car.show_driver_action(journey.item_animation,id)
+				elif id!="board": car.driver.play_action(id)
+				match selected.kind:
 					"npc","traveler":
 						speaker = selected
 						speaker_chapter = journey.chapter
 						show_page("dialogue")
-					"encounter": open_object("encounter",selected)
+					"encounter":
+						if id=="encounter": open_object("encounter",selected)
 					"local_story":
 						story_title = str(selected.get_parent().get_meta("title","Местная история"))
-						story_text = selected.feedback
+						story_text = reply
 						show_page("local_story")
-					"visit_stop","pickup": message(selected.feedback)
-				if not journey.save_game(): message("Не удалось сохранить поездку.")
+				if not _save(): message("Не удалось сохранить поездку.")
 			else: dispatch_action(current.kind,id)
 	refresh()
 
@@ -1050,15 +1485,17 @@ func choose_prival(id: String) -> void:
 		return
 	var result := Act.perform(journey,place_id,id)
 	if result.is_empty(): return
+	car.driver.play_action(id)
 	place_reply = result
 	update_location()
 	update_environment(journey.route,journey.hour,journey.game_day())
-	if not journey.save_game(): message("Не удалось сохранить поездку.")
+	if not _save(): message("Не удалось сохранить поездку.")
 	show_page("prival")
 	refresh()
 
 func open_sleep(place: String, target: Node3D) -> void:
 	if passenger or not is_instance_valid(target): return
+	if place=="van" and not car.bed_available(): return
 	place_target = target
 	sleep_offer = journey.sleep_preview(place)
 	if not sleep_offer.is_empty(): show_page("sleep")
@@ -1066,15 +1503,32 @@ func open_sleep(place: String, target: Node3D) -> void:
 func confirm_sleep() -> void:
 	if page != "sleep" or passenger: return
 	var reachable: bool = is_instance_valid(place_target) and (Station.select(car,journey) == place_target if car.on_foot else place_target == car and absf(car.speed)<0.1)
+	if sleep_offer.place=="van" and not car.bed_available(): reachable = false
 	if reachable and journey.sleep_commit(sleep_offer.id):
 		update_environment(journey.route,journey.hour,journey.game_day())
-		car.show_driver_action("rest")
+		car.show_sleep(sleep_offer.place,place_target)
 		update_location()
-		if not journey.save_game(): message("Не удалось сохранить поездку.")
+		if not _save(): message("Не удалось сохранить поездку.")
 	show_page("")
 	refresh()
 
 func _input(event:InputEvent) -> void:
+	if not remap.is_empty() and event is InputEventKey and event.pressed and not event.echo:
+		var code: Key = event.physical_keycode if event.physical_keycode else event.keycode
+		get_viewport().set_input_as_handled()
+		if code==KEY_ESCAPE and remap!="rw_menu":
+			message("")
+			show_page("bindings")
+			return
+		for action in Bindings.DEFAULTS:
+			if action!=remap and settings.get_value("keys",action,Bindings.DEFAULTS[action])==code:
+				message("Клавиша занята")
+				return
+		Bindings.assign(remap,code)
+		preference("keys",remap,code)
+		message("")
+		show_page("bindings")
+		return
 	if playing and page == "" and interaction.handle(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -1087,10 +1541,11 @@ func _input(event:InputEvent) -> void:
 	elif event is InputEventKey and event.pressed and not event.echo:
 		key = event.physical_keycode if event.physical_keycode else event.keycode
 	else: return
-	if key == KEY_TAB and playing and page not in ["menu","settings","network","lan"]:
+	if Bindings.matches(event,"rw_field") and playing and page not in ["menu","settings","network","lan"]:
+		if page!="field": playtest.record("field",journey.current_stop_id)
 		learned.field = true
 		show_page("" if page == "field" else "field")
-	elif key == KEY_ESCAPE:
+	elif Bindings.matches(event,"rw_menu"):
 		if page in ["lan","network"]: cancel_join()
 		elif playing and page != "": show_page("")
 		else: show_page("menu")

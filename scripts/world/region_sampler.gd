@@ -1,30 +1,83 @@
 extends RefCounted
 
 const Profiles := preload("res://scripts/world/region_data.gd")
+const Stable := preload("res://scripts/world/stable_hash.gd")
 const SPACING := 14000.0
 const ECOTONE_HALF := 1250.0
 const PAVEMENT_HALF := 30.0
+static var _lock := Mutex.new()
 static var _cells := {}
 static var _interiors := {}
 static var _uniform_tiles := {}
 const TILE := 250.0
 
+static func _cached(cache: Dictionary, key: Vector3i):
+	_lock.lock()
+	var value = cache.get(key)
+	if value != null:
+		cache.erase(key)
+		cache[key] = value
+	_lock.unlock()
+	return value
+
+static func _remember(cache: Dictionary, key: Vector3i, value: Variant, limit: int) -> void:
+	_lock.lock()
+	if cache.size() >= limit and not cache.has(key):
+		for oldest in cache:
+			cache.erase(oldest)
+			break
+	cache[key] = value
+	_lock.unlock()
+
+static func _layer(cell: Vector2i) -> int:
+	if cell == Vector2i.UP: return 0
+	return (cell.x & 1) + 2 * (cell.y & 1)
+
+static func _biome(cell: Vector2i, seed_value: int, known: Dictionary) -> int:
+	if cell == Vector2i.ZERO: return 0
+	if cell == Vector2i.UP: return 1
+	if known.has(cell): return known[cell]
+	var district := Vector2i(posmod(cell.x, 8), posmod(cell.y, 8))
+	if district == Vector2i(0, 6): return 5
+	if district == Vector2i(3, 3): return 7
+	if district.x in [2,3,4] and district.y in [2,3,4]: return 6
+	var layer := _layer(cell)
+	var bits := Stable.of(Vector3i(cell.x, cell.y, seed_value))
+	var nearby := {}
+	for dx in range(-1, 2):
+		for dy in range(-1, 2):
+			var other := cell + Vector2i(dx, dy)
+			if _layer(other) < layer:
+				nearby[_biome(other, seed_value, known)] = true
+	var candidates := []
+	for id in Profiles.NAMES.size():
+		if id == 8 or (id == 7 and layer != 3): continue
+		var compatible := true
+		for other: int in nearby:
+			if not Profiles.neighbors(id, other):
+				compatible = false
+				break
+		if compatible: candidates.append(id)
+	var selected := 8 if candidates.is_empty() else int(candidates[posmod(bits >> 20, candidates.size())])
+	if 7 in candidates: selected = 7
+	known[cell] = selected
+	return selected
+
 static func _sites(center: Vector2i, seed_value: int) -> Array:
 	var key := Vector3i(center.x,center.y,seed_value)
-	if _cells.has(key): return _cells[key]
+	var cached = _cached(_cells, key)
+	if cached != null: return cached
 	var sites := []
+	var known := {}
 	for dx in range(-1,2):
 		for dz in range(-1,2):
 			var cell := center+Vector2i(dx,dz)
-			var bits := hash(Vector3i(cell.x,cell.y,seed_value))
+			var bits := Stable.of(Vector3i(cell.x,cell.y,seed_value))
 			var origin := Vector2(cell)*SPACING
-			var id := 0
 			if cell != Vector2i.ZERO:
 				origin += Vector2((bits&1023)/1023.0-0.5,((bits>>10)&1023)/1023.0-0.5)*SPACING*0.32
-				id = 1 if cell==Vector2i(0,-1) else posmod(bits>>20,10)
-			sites.append([origin,id])
-	if _cells.size()>=256: _cells.clear()
-	_cells[key] = sites
+			sites.append([origin,_biome(cell, seed_value, known)])
+	_remember(_cells, key, sites, 256)
 	return sites
 
 # A signed distance to a Voronoi bisector changes at most one metre per
@@ -44,26 +97,36 @@ static func _uniform_region(center: Vector2, seed_value: int) -> int:
 		if distance<ECOTONE_HALF+TILE*0.708: return -1
 	return nearest[1]
 
-static func terrain_sample(xz: Vector2, seed_value: int) -> Dictionary:
+static func terrain_sample(xz: Vector2, seed_value: int, landscape_only := false) -> Dictionary:
 	var tile := Vector2i((xz/TILE).floor())
 	var key := Vector3i(tile.x,tile.y,seed_value)
-	if not _uniform_tiles.has(key):
-		if _uniform_tiles.size()>=2048: _uniform_tiles.clear()
-		_uniform_tiles[key] = _uniform_region((Vector2(tile)+Vector2(0.5,0.5))*TILE,seed_value)
-	var id: int = _uniform_tiles[key]
-	if id<0: return _sample_exact(xz,seed_value)
-	if not _interiors.has(id): _interiors[id] = _sample_exact(xz,seed_value)
-	return _interiors[id]
+	var cached = _cached(_uniform_tiles, key)
+	var id: int
+	if cached == null:
+		id = _uniform_region((Vector2(tile)+Vector2(0.5,0.5))*TILE,seed_value)
+		_remember(_uniform_tiles, key, id, 2048)
+	else:
+		id = cached
+	if id<0: return _sample_exact(xz,seed_value,Vector2.ZERO,landscape_only)
+	_lock.lock()
+	var interior = _interiors.get(id)
+	_lock.unlock()
+	if interior == null:
+		interior = _sample_exact(xz,seed_value)
+		_lock.lock()
+		_interiors[id] = interior
+		_lock.unlock()
+	return interior
 
 static func sample(xz: Vector2, seed_value: int) -> Dictionary:
 	var result := terrain_sample(xz,seed_value).duplicate()
-	result.civilization *= lerpf(1.0,0.55,smoothstep(0,200000,xz.length()))
+	result.civilization *= lerpf(1.0,0.55,smoothstep(0,result.decay_m,xz.length()))
 	return result
 
 static func cover_along(xz: Vector2, seed_value: int, road_direction: Vector2) -> Dictionary:
 	return _sample_exact(xz,seed_value,road_direction.normalized()).surfaces
 
-static func _sample_exact(xz: Vector2, seed_value: int, road_direction := Vector2.ZERO) -> Dictionary:
+static func _sample_exact(xz: Vector2, seed_value: int, road_direction := Vector2.ZERO, landscape_only := false) -> Dictionary:
 	var cell := Vector2i((xz/SPACING).round())
 	var first: Array = []
 	var second: Array = []
@@ -100,22 +163,45 @@ static func _sample_exact(xz: Vector2, seed_value: int, road_direction := Vector
 		var id: int = sites[i][1]
 		weights[id] = weights.get(id,0.0)+share
 		mass += share
+		if landscape_only: continue
 		var road_distance: float = distances[i]
 		if i>0 and not road_direction.is_zero_approx():
 			# Along an oblique road the same normal distance spans more metres.
 			var boundary_normal: Vector2 = first[0].direction_to(sites[i][0])
 			road_distance /= maxf(0.001,absf(road_direction.dot(boundary_normal)))
 		var road_share := 1.0-smoothstep(0,PAVEMENT_HALF,road_distance)
-		var kind: String = Profiles.SURFACES[id]
+		var kind: String = Profiles.profile(id).surface
 		if road_share>0.0: surfaces[kind] = surfaces.get(kind,0.0)+road_share
 		surface_mass += road_share
-	var result := {"weights":{},"id":first[1],"ground":Color(0,0,0,0),"foliage":Color(0,0,0,0),"fog_color":Color(0,0,0,0),"light_tint":Color(0,0,0,0),"density":0.0,"amplitude":0.0,"frequency":0.0,"forest_sound":0.0,"mountains":0.0,"civilization":0.0,"formation_falloff_m":0.0,"surfaces":surfaces}
+	# The authored steppe and taiga are connected through a mixed-forest belt.
+	if weights.has(0) and weights.has(1):
+		var overlap := minf(weights[0],weights[1])
+		weights[2] = weights.get(2,0.0)+2.0*overlap
+		for id in [0,1]:
+			weights[id] -= overlap
+			if weights[id]<=0: weights.erase(id)
+	if landscape_only:
+		var land := {"weights":{},"id":first[1],"ground":Color(0,0,0,0),"foliage":Color(0,0,0,0),
+			"density":0.0,"amplitude":0.0,"frequency":0.0,"mountains":0.0,"formation_falloff_m":0.0}
+		for id: int in weights:
+			var w: float = weights[id]/mass
+			var data = Profiles.profile(id)
+			land.weights[data.biome] = w
+			land.ground += data.ground*w
+			land.foliage += data.foliage*w
+			land.amplitude += data.amplitude*w
+			land.frequency += data.frequency*w
+			land.density += data.density*w
+			land.formation_falloff_m += data.formation_falloff_m*w
+			if id==5: land.mountains = w
+		return land
+	var result := {"weights":{},"id":first[1],"ground":Color(0,0,0,0),"foliage":Color(0,0,0,0),"fog_color":Color(0,0,0,0),"light_tint":Color(0,0,0,0),"shoulder":Color(0,0,0,0),"decay_m":0.0,"density":0.0,"amplitude":0.0,"frequency":0.0,"forest_sound":0.0,"mountains":0.0,"civilization":0.0,"formation_falloff_m":0.0,"surfaces":surfaces}
 	var highest := 0.0
 	for id: int in weights:
 		var w: float = weights[id]/mass
 		var profile = Profiles.profile(id)
 		result.weights[profile.biome] = w
-		for field: String in ["ground","foliage","fog_color","light_tint","density","amplitude","frequency","forest_sound","civilization","formation_falloff_m"]:
+		for field: String in ["ground","foliage","fog_color","light_tint","shoulder","decay_m","density","amplitude","frequency","forest_sound","civilization","formation_falloff_m"]:
 			result[field] += profile[field]*w
 		if id==5: result.mountains = w
 		if w>highest:
@@ -123,7 +209,7 @@ static func _sample_exact(xz: Vector2, seed_value: int, road_direction := Vector
 			result.id = id
 	for kind: String in surfaces: surfaces[kind] /= surface_mass
 	result.biome = Profiles.NAMES[result.id]
-	result.surface = Profiles.SURFACES[first[1]]
+	result.surface = Profiles.profile(first[1]).surface
 	return result
 
 static func choose_region(state: Dictionary, roll: float) -> int:

@@ -8,6 +8,7 @@ var actor := Node.new()
 var context: Dictionary
 var calls: Array[String] = []
 var failures := 0
+var completed_pours := 0
 
 func _init() -> void:
 	call_deferred("run")
@@ -113,12 +114,64 @@ func run() -> void:
 	input._process(0.9)
 	key(KEY_E,false)
 	require(calls.size()==before+1 and calls.back()=="long","Completed duration executes once")
+	context.actions = [{"id":"exit","label":"Выйти"},{"id":"kit/pour/2","label":"Перелить в бак","hold_time":1.0}]
+	before = calls.size()
+	key(KEY_E,true)
+	input._process(.35)
+	key(KEY_2,true)
+	require(input.menu.chosen_id()=="kit/pour/2","Number selects sector")
+	key(KEY_LEFT,true)
+	require(input.menu.chosen_id()=="exit","Arrow changes sector")
+	key(KEY_RIGHT,true)
+	input._process(.45)
+	key(KEY_E,false)
+	require(calls.size()==before,"Interrupted radial pour cancels")
+	key(KEY_E,true)
+	input._process(.35)
+	key(KEY_2,true)
+	input._process(1.05)
+	key(KEY_E,false)
+	require(calls.size()==before+1 and calls.back()=="kit/pour/2","Radial hold commits once")
+	pour_check()
 	input.free()
 	await cone_check()
 	# Allow the audio mixer to release queued radial selection sounds before engine shutdown.
 	await create_timer(0.25).timeout
 	print("Interaction controller and targeting failures: ", failures)
 	quit(1 if failures else 0)
+
+func pour_check() -> void:
+	var trip := preload("res://scripts/journey/journey.gd").new()
+	trip.fuel = 80
+	trip.held_fuel = 25
+	var can := trip.inventory.can_at("hand")
+	input.pour_finished.connect(func(): completed_pours += 1)
+	context = {"target":input,"kind":"pour","actions":trip.item_options("pour")}
+	key(KEY_E,true)
+	input._process(0.1)
+	key(KEY_E,false)
+	require(completed_pours == 0 and trip.fuel == 80,"Tap transfers nothing")
+	key(KEY_E,true)
+	input._process(0.4)
+	input._process(0.6)
+	require(completed_pours == 0 and is_equal_approx(trip.fuel,82.5) and is_equal_approx(can.liters,9.0),"One litre per second, no save mid-stream")
+	context.target = root
+	input._process(0.1)
+	key(KEY_E,false)
+	require(completed_pours == 1 and is_equal_approx(can.liters,9.0),"Keep fuel and save once after losing target")
+	context.target = input
+	context.actions = [{"id":"exit","label":"Exit"},trip.item_options("pour")[0]]
+	pad(JOY_BUTTON_Y,true)
+	input._process(0.4)
+	key(KEY_2,true)
+	input._process(0.5)
+	pad(JOY_BUTTON_Y,false)
+	require(completed_pours == 2 and is_equal_approx(can.liters,8.5),"Pad release keeps partial radial transfer")
+	context.actions = trip.item_options("pour")
+	key(KEY_E,true)
+	input._process(8.0)
+	key(KEY_E,false)
+	require(completed_pours == 3 and is_equal_approx(can.liters,2.0) and trip.fuel == 100,"Stop at tank capacity")
 
 func block(parent: Node3D, at: Vector3, dimensions: Vector3, kind: String = "") -> StaticBody3D:
 	var body := StaticBody3D.new()

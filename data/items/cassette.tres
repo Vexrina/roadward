@@ -1,0 +1,16 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/cassette.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"cassette"
+label_key = "ITEM_CASSETTE"
+label = "Кассета"
+group = "music"
+mass_kg = 0.1
+value = 5
+rarity = "rare"
+tags = PackedStringArray("media_rack")
+scene = ExtResource("2")

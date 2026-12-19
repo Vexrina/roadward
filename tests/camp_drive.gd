@@ -3,8 +3,8 @@ extends SceneTree
 const Game = preload("res://scenes/main.tscn")
 class Trip extends "res://scripts/journey/journey.gd":
 	var slot := "user://camp_drive_%d.json" % OS.get_process_id()
-	func save_game(path: String = "") -> bool:
-		return super.save_game(slot if path.is_empty() else path)
+	func save_game(path: String = "", background := false) -> bool:
+		return super.save_game(slot if path in ["",PERSIST_PATH] else path,background)
 	func load_game(path: String = "") -> bool:
 		return super.load_game(slot if path.is_empty() else path)
 
@@ -81,7 +81,9 @@ func follow(ids: Array, from_arc: float, to_arc: float, backwards := false, reve
 		var steer := -angle_difference(car.rotation.y,atan2(-delta.x,-delta.z))*gear*2
 		control("rw_left",-steer)
 		control("rw_right",steer)
-		var stopping: bool = id == ids[-1] and left < car.speed*car.speed/18+0.35
+		if id == ids[-1] and left < 30:
+			speed_cap = minf(speed_cap, sqrt(maxf(0.0, left) * 6.0))
+		var stopping: bool = id == ids[-1] and left < 0.45
 		if absf(steer)>0.8: speed_cap = minf(speed_cap,4.0)
 		brake(stopping or absf(car.speed)>speed_cap)
 		control("rw_gas",1 if gear>0 and not stopping else 0)
@@ -166,6 +168,12 @@ func aim(point: Vector3) -> void:
 	car._look = Vector2(car._camera.rotation.y,car._camera.rotation.x)
 	game.refresh()
 
+func approach_traveler() -> void:
+	var post := Vector3(8.7,1.3,3.8)
+	await walk_to(Vector3(6,0,3.8))
+	await walk_to(person_center("traveler",post)+Vector3.LEFT*1.9)
+	aim(person_center("traveler",post))
+
 func talk(npc: Vector3) -> bool:
 	await walk_to(person_center("npc",npc) + Vector3.LEFT * 1.9)
 	aim(person_center("npc",npc))
@@ -184,6 +192,9 @@ func _run() -> void:
 	root.add_child(game)
 	await process_frame
 	game.journey.new_game(false)
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--seed="): game.journey.route_seed = arg.get_slice("=",1).to_int()
+	print("Drive seed ",game.journey.route_seed)
 	game.begin()
 	game.set_physics_process(false)
 	car = game.car
@@ -192,6 +203,7 @@ func _run() -> void:
 	for suffix in ["", ".bak", ".tmp"]:
 		DirAccess.remove_absolute(game.journey.slot + suffix)
 	game.free()
+	if DisplayServer.get_name() != "headless": await create_timer(.25).timeout
 	print("Camp driving scenario ", "FAILED" if failed else "PASS", " display=", DisplayServer.get_name())
 	quit(1 if failed else 0)
 
@@ -199,15 +211,14 @@ func scenario() -> void:
 	var npc: Vector3 = game.world.camp_position()
 	var id: String = game.world.camp_id()
 	press_e()
-	await walk_to(Vector3(6,0,3.8))
-	aim(person_center("traveler",Vector3(8.7,1.3,3.8)))
+	await approach_traveler()
 	press_e()
 	if not require(game.page == "dialogue" and game.dialogue_choices().has("talk"),"Speak to Vera by looking and pressing E"): return
 	game.choose_reply("talk")
 	if not require(game.journey.destination >= 0,"Accept Vera errand"): return
 	if not require(game.page == "dialogue" and game.body.get_child(1).text.contains(game.journey.REQUESTS[0]),"Vera answers above choices"): return
 	game.choose_reply("road_story")
-	if not require(game.page == "dialogue" and game.body.get_child(1).text == game.speaker.road_story(0),"Continue talking to Vera"): return
+	if not require(game.page == "dialogue" and game.body.get_child(1).text == game.speaker.road_story(0,game.journey),"Continue talking to Vera"): return
 	game.choose_reply("leave")
 	await board()
 	await drive_to(-npc.z,true)

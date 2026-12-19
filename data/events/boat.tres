@@ -1,0 +1,20 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/road_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"boat"
+title = "Сети на просушке"
+prop = "net"
+scene_kind = "barter"
+regions = PackedInt32Array(4, 9)
+hours = Vector2(0,24)
+weather = PackedStringArray()
+setup = "Рыбачка распутывает узлы на мокрой сети."
+action = "Помочь с сетями"
+cost = ""
+reward = "food"
+outcome = "Вам оставили копчёную рыбу."
+minutes = 5
+once = true

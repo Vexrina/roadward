@@ -53,29 +53,38 @@ func _run() -> void:
 		car._camera.global_position = item.global_position+Vector3(-1.3,0.75,0)
 		car._camera.look_at(item.global_position)
 		var selected = Station.select(car,journey)
-		if require(selected != null and selected.action == "pickup", "Interior food can be picked up by aiming at the can"):
+		if require(selected != null and selected.kind == "pickup", "Interior food can be picked up by aiming at the can"):
 			var previous := journey.food
-			selected.interact()
-			selected.interact()
+			var ctx := Station.context(car,journey)
+			var action: String = selected.get_actions(ctx)[0].id
+			selected.interact(ctx,action)
+			selected.interact(ctx,action)
 			require(journey.food == previous+1 and not item.visible and item.collision_layer == 0,"Each physical supply is claimed exactly once")
 			pickup_key = item.key
 		break
 	require(not pickup_key.is_empty(),"Food exists in the starting station")
+	var checked_traveler := false
 	for target in get_nodes_in_group("roadward_interactable"):
 		if target.kind != "traveler": continue
 		var resident = target.get_parent().get_parent()
+		if resident.get_parent().site_id!="station:%d:0/0" % SEED: continue
+		car._camera.global_position = resident.global_position+Vector3(-8,1.65,0)
+		var before_target: Vector3 = target.global_position
 		var before: Vector3 = resident.position
 		for i in 240: resident._physics_process(1.0/60)
 		require(before.distance_to(resident.position)>0.5,"Resident walks between activity points with the conversation target")
+		require(before_target.distance_to(target.global_position)>0.5,"Conversation target follows the resident")
+		checked_traveler = true
 		break
+	require(checked_traveler,"Starting station has a traveler")
 	var traveler := Node3D.new()
 	root.add_child(traveler)
 	var speaker = Station.bind_target(traveler, "traveler", car, journey)
 	var stories := {}
 	for chapter in journey.PEOPLE.size():
 		journey.chapter = chapter
-		require(speaker.interaction_prompt().contains(journey.PEOPLE[chapter]), "Traveler prompt identifies this speaker")
-		stories[speaker.road_story(chapter)] = true
+		require(speaker.interaction_prompt(Station.context(car,journey)).contains(journey.PEOPLE[chapter]), "Traveler prompt identifies this speaker")
+		stories[speaker.road_story(chapter,journey)] = true
 	require(stories.size() == journey.PEOPLE.size() and not stories.has(""), "Every story traveler can continue the conversation")
 	traveler.free()
 	var id := "lookout:%d:8" % SEED
@@ -91,13 +100,14 @@ func _run() -> void:
 	await physics_frame
 	await physics_frame
 	journey.current_stop_id = world.stop_at(car._camera.global_position, edge)
+	var reply := ""
 	var book = Station.select(car, journey)
-	if require(book != null and book.action == "visit_stop", "A physical ray must hit the book at the saved stop ID"):
-		require(book.interaction_prompt().contains("первую запись"), "First visit prompt")
-		book.interact()
-		require(journey.stop_visits.get(id) == 1 and book.feedback.contains("впервые"), "First signed visit")
-		book.interact()
-		require(journey.stop_visits.get(id) == 1 and book.feedback.contains("странице"), "Rereading the book does not add a visit")
+	if require(book != null and book.kind == "visit_stop", "A physical ray must hit the book at the saved stop ID"):
+		require(book.interaction_prompt(Station.context(car,journey)).contains("первую запись"), "First visit prompt")
+		reply = book.interact(Station.context(car,journey),"visit_stop")
+		require(journey.stop_visits.get(id) == 1 and reply.contains("впервые"), "First signed visit")
+		reply = book.interact(Station.context(car,journey),"visit_stop")
+		require(journey.stop_visits.get(id) == 1 and reply.contains("странице"), "Rereading the book does not add a visit")
 		world.update_world(0,0,9.0)
 		for item in get_nodes_in_group("roadward_pickups"):
 			if item.key == pickup_key: require(not item.visible and item.collision_layer == 0,"Claimed supplies stay gone after streaming")
@@ -107,11 +117,11 @@ func _run() -> void:
 		await physics_frame
 		await physics_frame
 		book = Station.select(car, journey)
-		if require(book != null and book.action == "visit_stop", "A streamed-in book restores its stop ID"):
-			require(book.interaction_prompt().contains("возвращения"), "Return visit prompt")
-			book.interact()
-			require(journey.stop_visits.get(id) == 2 and book.feedback.contains("возвращение"), "Repeated visit remembered after unloading")
-			print("Book ", id, " · ", book.feedback)
+		if require(book != null and book.kind == "visit_stop", "A streamed-in book restores its stop ID"):
+			require(book.interaction_prompt(Station.context(car,journey)).contains("возвращения"), "Return visit prompt")
+			reply = book.interact(Station.context(car,journey),"visit_stop")
+			require(journey.stop_visits.get(id) == 2 and reply.contains("возвращение"), "Repeated visit remembered after unloading")
+			print("Book ", id, " · ", reply)
 	var map := RouteMap.new()
 	map.size = Vector2(435,270)
 	root.add_child(map)

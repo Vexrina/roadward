@@ -1,0 +1,17 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/thermos.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"thermos"
+label_key = "ITEM_THERMOS"
+label = "Термос с чаем"
+group = "drink"
+mass_kg = 0.8
+perishable = {"shelf_life_h": 20, "cold_factor": 0.35}
+temperature = {"initial": 88, "cooling": 0.26, "insulated": true}
+use = {"action": "drink", "animation": "tea", "hydration": 50, "mood": 3}
+tags = PackedStringArray("shelf", "crate", "awning", "trunk")
+scene = ExtResource("2")

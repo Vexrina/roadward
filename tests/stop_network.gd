@@ -24,19 +24,23 @@ func _test() -> void:
 	host.car._camera.look_at(food.global_position)
 	var offer: Dictionary = host.shared_find()
 	if not await _expect(func(): return offer.get("key") == food.key,"Host aims at shelf"): return
-	host.sync_details.rpc(host.trip_details())
+	host._send_snapshots()
 	for guest in guests:
 		if not await _expect(func(): return guest.remote_find == offer,"Shared find offer"): return
 	var original: int = host.journey.food
+	guests[0].request_action.rpc_id(1,offer.key,"collect",-1)
+	await create_timer(.25).timeout
+	if not await _expect(func(): return host.journey.food == original and host.shared_find() == offer,"Negative revision rejected"): return
 	for guest in guests:
 		var ctx: Dictionary = guest.resolve_interaction()
 		guest.execute_interaction(ctx,ctx.actions[0].id)
-	if not await _expect(func(): return host.journey.food == original+1,"One authoritative transfer"): return
-	guests[0].request_find.rpc_id(1,offer.key,offer.revision)
+	if not await _expect(func(): return host.journey.stop_changes.has(offer.key) and host.journey.food == original,"Pickup credited to passenger, not driver"): return
+	guests[0].request_action.rpc_id(1,offer.key,"collect",offer.revision)
 	await create_timer(0.25).timeout
-	host.sync_details.rpc(host.trip_details())
+	host._send_snapshots()
 	for guest in guests:
-		if not await _expect(func(): return guest.journey.food == original+1 and guest.journey.stop_changes == host.journey.stop_changes and guest.remote_find.is_empty(),"Replicated empty slot"): return
+		if not await _expect(func(): return guest.journey.stop_changes == host.journey.stop_changes and guest.remote_find.is_empty(),"Replicated empty slot"): return
+	if not await _expect(func(): return guests[0].journey.food+guests[1].journey.food==2*original+1,"One claimant owns the single pickup"): return
 	for guest in guests: guest.disconnect_game("")
 	host.disconnect_game("")
 	for path in branches:

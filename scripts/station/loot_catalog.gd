@@ -1,6 +1,11 @@
 extends RefCounted
 
-const RECORDS := ["Дорога на север", "Ночной дождь", "Степь", "Костёр", "Заброшенная станция", "Северное сияние", "Маленький город", "Пустыня", "Дождь по крыше", "Старый друг"]
+const Stable := preload("res://scripts/world/stable_hash.gd")
+const ItemDef := preload("res://scripts/items/item_def.gd")
+const RECORDS := ["Дорога на север", "Ночной дождь", "Степь", "Костёр", "Заброшенная станция", "Северное сияние", "Маленький город", "Пустыня", "Дождь по крыше", "Старый друг",
+	"Поезд на восток", "Суховей", "Лесное озеро", "Сентябрь", "Медный блюз", "Шёпот трав",
+	"Пока все спят", "Колёса и звёзды", "Полдень в Привале", "По следам метели", "Клуб у вокзала",
+	"Морская почта", "Лисья тропа", "Обратно домой"]
 
 # The first value is the label in the pack. The second selects placement,
 # appearance and use. Stable English keys are part of the save format.
@@ -37,7 +42,7 @@ const LOCAL := {
 	"Гараж":["tool","part","material"], "Заправка":["part","drink","food"],
 	"Лагерь":["forage","clothes","tool"], "Смотровая":["keepsake","clothes"],
 	"Рыбацкий домик":["food","forage","tool"], "Метеопост":["tool","clothes","keepsake"],
-	"Дом дорожника":["material","part","food"]
+	"Дом дорожника":["material","part","food"], "Кафе":["food","drink"], "Ферма":["forage","food"]
 }
 const BIOMES := [
 	["food","drink"], ["forage","tool"], ["forage","food"], ["drink","clothes"],
@@ -48,9 +53,20 @@ const PURPOSE := {
 	"food":"Добавить в запас еды", "forage":"Добавить в запас еды",
 	"drink":"Перелить в запас воды", "material":"Разобрать на лом",
 	"part":"Уложить в запас деталей", "tool":"Починить деталь из лома",
-	"keepsake":"Обменять на жетон у путника", "clothes":"Обменять на монеты у путника",
+	"keepsake":"Обменять на жетон у путника", "clothes":"Надеть",
 	"music":"Поставить в плеер"
 }
+
+static var _definitions: Dictionary = {}
+
+static func definition(id: String) -> ItemDef:
+	var key := base(id)
+	if not _definitions.has(key):
+		if not key.is_valid_identifier() or key.length() > 48: return null
+		var path := "res://data/items/%s.tres" % key
+		if not ResourceLoader.exists(path): return null
+		_definitions[key] = load(path) as ItemDef
+	return _definitions[key]
 
 static func base(id: String) -> String:
 	return id.get_slice("@", 0)
@@ -66,18 +82,20 @@ static func valid_item(value: Variant) -> bool:
 	return index == str(index.to_int()) and index.to_int() >= 0 and index.to_int() < RECORDS.size()
 
 static func label(id: String) -> String:
-	if not ITEMS.has(base(id)): return ""
+	if not ITEMS.has(base(id)):
+		var data := definition(id)
+		return data.title() if data else ""
 	if is_media(id) and valid_item(id):
-		return "%s «%s»" % [ITEMS[base(id)][0], RECORDS[id.get_slice("@",1).to_int()]]
-	return ITEMS[base(id)][0]
+		return "%s «%s»" % [definition(id).title(), definition(id).tr(RECORDS[id.get_slice("@",1).to_int()])]
+	return definition(id).title()
 
 static func purpose(id: String) -> String:
-	return PURPOSE[ITEMS[base(id)][1]] if ITEMS.has(base(id)) else ""
+	return definition(id).tr(PURPOSE[ITEMS[base(id)][1]]) if ITEMS.has(base(id)) else ""
 
 static func roll(site: String, slot: String, tag: String, context: Dictionary) -> String:
 	if tag == "exchange": return ""
 	var rng := RandomNumberGenerator.new()
-	rng.seed = ("loot1/" + site + "/" + slot).hash()
+	rng.seed = Stable.of("loot1/" + site + "/" + slot)
 	var civilization := clampf(context.civilization, 0.0, 1.0)
 	var empty_chance := lerpf(0.35, 0.12, civilization)
 	if not context.inhabited: empty_chance += 0.22

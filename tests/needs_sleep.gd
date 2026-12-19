@@ -21,7 +21,38 @@ func fixture():
 	trip.hydration = 80
 	return trip
 
+func _cabin_comfort() -> void:
+	for vehicle in ["wagon","van"]:
+		var trip = fixture()
+		trip.vehicle_id = vehicle
+		var bag = trip.inventory
+		var place := "car" if vehicle=="wagon" else "van"
+		var empty: Dictionary = trip.sleep_preview(place)
+		var outside: Dictionary = trip.sleep_preview("tent")
+		check(bag.add("can_metal_20",1,"cabin"),"Load empty can")
+		var can = bag.can_at("cabin")
+		var loaded: Dictionary = trip.sleep_preview(place)
+		var expected := 1.0/3 if vehicle=="wagon" else 1.0/9
+		check(is_equal_approx(bag.cabin_fill(),expected),"Capacity from "+vehicle)
+		check(is_equal_approx(empty.quality-loaded.quality,.15*expected),"Space affects quality "+vehicle)
+		check("мешает спать" in loaded.summary and not "бензином" in loaded.summary,"Explain occupied space")
+		check(trip.sleep_preview("tent").quality==outside.quality,"Cabin cargo does not affect a tent")
+		can.liters = 4
+		var fumes: Dictionary = trip.sleep_preview(place)
+		check(fumes.quality<loaded.quality and "бензином" in fumes.summary,"Fuel smell adds discomfort")
+		check(bag.move(can,"cabin",true) and not trip.sleep_commit(fumes.id),"Changed load invalidates preview")
+		check(trip.sleep_preview(place).quality==loaded.quality,"Strapping prevents smell without freeing space")
+		check(bag.move(can,"trunk") and bag.add("food",3,"cabinet"),"Stow cargo")
+		check(trip.sleep_preview(place).quality==empty.quality,"Stored cargo frees the cabin")
+	var trip = fixture()
+	var before: Dictionary = trip.sleep_preview("car",true)
+	check(trip.inventory.add("can_metal_20",3,"cabin"),"Fill all cabin cells")
+	var full: Dictionary = trip.sleep_preview("car",true)
+	check(is_equal_approx(before.quality-full.quality,.15) and "100%" in full.summary,"Full cabin penalty")
+	check(trip.sleep_commit(full.id) and trip.restedness==full.after,"Rest until refreshed uses the preview")
+
 func _initialize() -> void:
+	_cabin_comfort()
 	var previous := 0.0
 	print("seed=107 at x=15 z=16, 22:00, satiety=80 hydration=80 restedness=20 energy=20, no pet or music")
 	print("place,hours,temperature_c,before,after,stamina_after,satiety_after,hydration_after,wake_hour")

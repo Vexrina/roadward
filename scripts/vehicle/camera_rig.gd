@@ -8,6 +8,9 @@ const CAMERA_MASK := 2 | GROUND_MASK
 const CLEARANCE := 0.5
 const LOOK_DELAY := 2.5
 
+var chase_offset := CHASE_OFFSET
+var pivot := Vector3.UP * 1.12
+var ignored_markers: Array[RID] = []
 var arm := SpringArm3D.new()
 var _camera: Camera3D
 var _vehicle: Node3D
@@ -40,6 +43,12 @@ func attach(camera: Camera3D, vehicle: Node3D) -> void:
 	_sweep.collision_mask = CAMERA_MASK
 	_sweep.exclude = _excluded
 
+func ignore_markers(markers: Array[RID]) -> void:
+	for rid in ignored_markers: arm.remove_excluded_object(rid)
+	ignored_markers = markers
+	for rid in markers: arm.add_excluded_object(rid)
+	_sweep.exclude = _excluded + ignored_markers
+
 func note_look_input() -> void:
 	_idle = 0.0
 
@@ -70,13 +79,13 @@ func update_view(dt: float, enabled: bool, on_foot: bool, cockpit: bool,
 			_camera.reparent(arm, false)
 			_camera.transform = Transform3D.IDENTITY
 			arm.set_physics_process_internal(true)
-		_orbit(pose.origin + Vector3.UP * 1.12, yaw, look, road_world)
+		_orbit(pose.origin + pivot, yaw, look, road_world)
 	var fov_goal := 72.0 if on_foot else 68.0 + minf(velocity, 32.0) * 0.14
 	_camera.fov = lerpf(_camera.fov, fov_goal, 1.0 - exp(-dt * 5.0))
 	return look
 
 func _orbit(center: Vector3, yaw: float, look: Vector2, road_world: Node3D) -> void:
-	var offset := CHASE_OFFSET.rotated(Vector3.RIGHT, -look.y).rotated(Vector3.UP, yaw + look.x)
+	var offset := chase_offset.rotated(Vector3.RIGHT, -look.y).rotated(Vector3.UP, yaw + look.x)
 	var target := center + offset
 	var space := get_world_3d().direct_space_state
 	_floor_ray.from = Vector3(target.x, maxf(target.y, center.y) + 32.0, target.z)

@@ -1,0 +1,56 @@
+[gd_resource type="Resource" script_class="VehicleConfig" format=3]
+
+[ext_resource type="Script" path="res://scripts/vehicle/vehicle_config.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/vehicle/camper.tscn" id="2"]
+
+[sub_resource type="Curve" id="Torque"]
+_data = [Vector2(0, 0.94), 0.0, 0.0, 0, 0, Vector2(0.46, 1), 0.0, 0.0, 0, 0, Vector2(1, 0.62), 0.0, 0.0, 0, 0]
+point_count = 3
+
+[resource]
+script = ExtResource("1")
+id = "van"
+title = "Походный фургон"
+mass_kg = 1890.0
+center_of_mass_height = 0.61
+hull_size = Vector3(1.9,1.97,4.36)
+wheel_radius = 0.41
+wheelbase_m = 2.82
+spring_n_per_m = 46000.0
+damping_ns_per_m = 5800.0
+anti_roll_n_per_m = 22400.0
+front_brake_n = 9010.0
+rear_brake_n = 6200.0
+engine_force_n = 6800.0
+torque_curve = SubResource("Torque")
+drive = "front"
+gear_ratios = PackedFloat32Array(4.1,2.8,1.7,1.24,0.98)
+top_speed_mps = 28.0
+air_resistance = 0.00124
+tank_liters = 80.0
+liters_per_100km = 44.0
+left_mirror_path = NodePath("PaintMirrorLeft")
+right_mirror_path = NodePath("PaintMirrorRight")
+rear_window_path = NodePath("WindowBack")
+left_mirror = Vector3(-1.08,1.32,-0.83)
+chase_offset = Vector3(0,2.84,8.35)
+chase_pivot = Vector3(0,1.34,0)
+passenger_seats = PackedVector3Array(0.44, 0.14, 0.047, -0.43, 0.14, 0.93, 0.43, 0.14, 0.93)
+bed = Vector3(-0.49, 1.05, 1.21)
+stove = Vector3(0.58, 1.33, 1.64)
+has_bed = true
+has_stove = true
+body_model = ExtResource("2")
+roof_height = 2.29
+rear_window = Vector3(0,1.55,2.06)
+cargo_points = {
+"trunk":Vector3(0,1.23,1.89), "cabin":Vector3(0.45,0.86,0.65), "roof":Vector3(0.58,2.5,0.7),
+"rear":Vector3(-0.64,0.92,2.17), "side":Vector3(-1.08,0.82,0.8), "fridge":Vector3(0.64,0.89,1.36),
+"shelf":Vector3(0.65,1.26,-0.55), "toolbox":Vector3(0.7,0.82,1.8), "cabinet":Vector3(0.81,1.97,1.12)}
+cargo_capacity = {
+"trunk":Vector3i(7,4,5), "cabin":Vector3i(4,3,3), "roof":Vector3i(5,3,5),
+"rear":Vector3i(2,3,2), "side":Vector3i(2,3,2), "fridge":Vector3i(3,3,2),
+"shelf":Vector3i(3,1,1), "toolbox":Vector3i(3,3,2), "cabinet":Vector3i(4,1,2)}
+bicycle_mounts = {
+"rear":Transform3D(1,0,0,0,1,0,0,0,1,0,1.11,2.52),
+"side":Transform3D(0,0,1,0,1,0,-1,0,0,-1.27,1.11,1.02)}

@@ -1,0 +1,58 @@
+name: Roadward Windows alpha
+
+on:
+  push:
+    tags:
+      - v0.6.0-alpha
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Download and verify Godot 4.7.2
+        working-directory: ${{ runner.temp }}
+        run: |
+          $base = 'https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable'
+          curl.exe -fsSL --retry 3 "${base}_win64.exe.zip" -o editor.zip
+          if ((Get-FileHash editor.zip).Hash -ne '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953') { throw 'Editor checksum mismatch' }
+          curl.exe -fsSL --retry 3 "${base}_export_templates.tpz" -o templates.tpz
+          if ((Get-FileHash templates.tpz).Hash -ne 'f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011') { throw 'Template checksum mismatch' }
+          Expand-Archive editor.zip -DestinationPath editor
+          python -c "import zipfile; zipfile.ZipFile('templates.tpz').extract('templates/windows_release_x86_64.exe')"
+
+      - name: Export Windows x64 with Steam test support
+        run: |
+          $editor = (Get-ChildItem "$env:RUNNER_TEMP/editor/*_console.exe").FullName
+          python tools/build_windows.py --godot "$editor" --template "$env:RUNNER_TEMP/templates/windows_release_x86_64.exe" --steam-app-id 480
+
+      - name: Check archive, launch and campaign
+        run: |
+          $archive = "Roadward-$env:GITHUB_REF_NAME-Windows-x64.zip"
+          Expand-Archive "dist/$archive" -DestinationPath "$env:RUNNER_TEMP/game"
+          if ((Get-Content "$env:RUNNER_TEMP/game/steam_appid.txt") -ne '480') { throw 'Missing test AppID' }
+          $game = Start-Process "$env:RUNNER_TEMP/game/Roadward.exe" -WorkingDirectory "$env:RUNNER_TEMP/game" -ArgumentList '--headless --quit-after 5 --log-file startup.log' -PassThru -Wait
+          if ($game.ExitCode -ne 0) { throw 'Roadward startup failed' }
+          if (Select-String -Path "$env:RUNNER_TEMP/game/startup.log" -Pattern 'SCRIPT ERROR|ERROR:') {
+            Get-Content "$env:RUNNER_TEMP/game/startup.log"
+            throw 'Roadward logged an error'
+          }
+          $editor = (Get-ChildItem "$env:RUNNER_TEMP/editor/*_console.exe").FullName
+          & $editor --headless --main-pack "$env:RUNNER_TEMP/game/Roadward.exe" --script "$PWD/tools/check_pack.gd" -- --steam-test
+          if ($LASTEXITCODE -ne 0) { throw 'Packed game check failed' }
+          $digest = (Get-FileHash "dist/$archive").Hash.ToLowerInvariant()
+          "$digest  $archive" | Set-Content "dist/$archive.sha256" -Encoding ascii
+
+      - name: Publish pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $archive = "dist/Roadward-$env:GITHUB_REF_NAME-Windows-x64.zip"
+          gh release create "$env:GITHUB_REF_NAME" "$archive" "$archive.sha256" --repo "$env:GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false --title "Roadward v0.6.0 Alpha — Вещи, люди, плавность" --notes-file "docs/release_0.6.0-alpha.md"

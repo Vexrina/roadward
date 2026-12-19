@@ -37,15 +37,18 @@ func _test() -> void:
 	check(car.distance < turned_at and car.speed > 0, "Forward gear returns along road")
 	car.reset_pose(0)
 	var nodes_before := car.find_children("*","",true,false).size()
-	for i in 600:
+	var to_hundred := 0.0
+	for i in 720:
 		car._advance(1.0/60.0,1.0,0.0,0)
-	check(is_equal_approx(car.speed, Vehicle.MAX_SPEED), "Maximum speed")
+		if to_hundred == 0 and car.speed*3.6 >= 100: to_hundred = (i+1)/60.0
+	check(to_hundred >= 8.0 and to_hundred <= 12.0, "0–100 km/h in 8–12 s")
+	check(is_equal_approx(car.speed, car.config.top_speed_mps), "Maximum speed")
 	check(is_equal_approx(car.position.z,-car.distance) and car.distance>200, "Travel coordinates")
 	check(absf(car.position.x) < 0.01, "Straight-line tracking")
 	var at_brake := car.distance
-	for i in 210:
+	for i in 270:
 		car._advance(1.0/60.0,0.0,1.0,0)
-	check(is_zero_approx(car.speed) and car.distance-at_brake > 40 and car.distance-at_brake < 52, "Dry emergency stopping distance from 115 km/h")
+	check(is_zero_approx(car.speed) and car.distance-at_brake > 56 and car.distance-at_brake < 64, "Dry emergency stopping distance from 115 km/h")
 	car.toggle_foot()
 	check(car.on_foot, "Exit")
 	for i in 180:
@@ -79,13 +82,12 @@ func _test() -> void:
 	car.sync_appearance(2, 0, "Белая лайка", "Степь", 23, 3, "Дождь")
 	check(car._pet_model.visible and car._upgrades[2].visible and car._radio_on and car._lights[1].visible, "Dog, cabin upgrades, music and night lighting")
 	car.drive(0.016,true)
-	check(car._radio.playing and car._bass.playing and car._rain_player.playing and car._engine.playing,"Audio mix enabled")
-	var initial_note := car._radio.pitch_scale
-	for i in 35:
-		car.drive(1.0/60.0,true)
-	check(car._radio_beat>=2 and not is_equal_approx(car._radio.pitch_scale,initial_note), "Musical sequence progresses")
+	check(car._music.playing and car._music.stream is AudioStreamOggVorbis and car._rain_player.playing and car._engine.playing,"Audio mix enabled")
+	var initial_track := car._music.stream
+	car._music.finished.emit()
+	check(car._track==1 and car._music.stream!=initial_track and car._music.playing, "Album advances to a distinct track")
 	car.drive(0.016,false)
-	check(not car._radio.playing and not car._rain_player.playing and not car._engine.playing,"Paused audio")
+	check(car._music.stream_paused and not car._rain_player.playing and not car._engine.playing,"Paused audio")
 	var clean := car._paint.albedo_color
 	car.sync_appearance(2, 97, "Чёрный кот", "", 11, 0)
 	check(not car._radio_on and not car._upgrades[0].visible and not clean.is_equal_approx(car._paint.albedo_color), "Dirty paint and removed upgrades")
@@ -162,7 +164,7 @@ func test_suspension(car: Vehicle) -> void:
 	for i in 180:
 		car._advance(1.0 / 60.0, 0.0, 1.0, 0.0)
 	var stopping := car.distance - brake_at
-	check(launch > 12.0 and car.speed == 0.0 and stopping > 5.0 and stopping < 30.0,
+	check(launch > 10.0 and launch < 12.5 and car.speed == 0.0 and stopping > 6.0 and stopping < 9.0,
 		"Deck acceleration and emergency stop")
 	var radii: Array[float] = []
 	for entry_speed: float in [4.0, 20.0]:
@@ -191,6 +193,14 @@ func test_route_motion(car: Vehicle) -> void:
 	var road := TestRoad.new()
 	car.road_world = road
 	car.speed_limit_factor = 1.0
+	road.grade = -0.21
+	car.reset_pose(0.0)
+	car._body.rotation.x = atan(road.grade)
+	var previous_weather := car.environment_sample
+	car.environment_sample = {"wetness":1.0}
+	for tick in 180: car._advance(1.0/60,0,0,0,1.0)
+	check(car.speed < -.5 and car.position.z > 1, "Reverse hill start on a wet approach")
+	car.environment_sample = previous_weather
 	road.grade = -0.09
 	car.reset_pose(0.0)
 	var min_contacts := 4
@@ -218,8 +228,10 @@ func test_route_motion(car: Vehicle) -> void:
 		"lateral_m":0.0, "heading":atan2(-tangent.x,-tangent.z)})
 	j.distance = car.distance
 	var initial_fuel := j.fuel
+	var initial_rate := j.vehicle_config.fuel_rate(0.0,j.inventory.cargo_mass()) as float
 	var initial_oil := j.oil
 	var initial_tires := j.tires
+	var tire_rate: float = Journey.TIRE_RATE * (1.0+j.inventory.cargo_mass()/j.vehicle_config.mass_kg)
 	var initial_odometer := j.odometer
 	var previous := car.position
 	var measured := 0.0
@@ -241,9 +253,9 @@ func test_route_motion(car: Vehicle) -> void:
 	check(absf(car.route_pose().arc_m - arc) < 1 and car.route_pose().direction == 1,
 		"Reverse gear retraces arc while vehicle keeps facing B")
 	check(measured > 45 and is_equal_approx(j.odometer - initial_odometer, measured)
-		and is_equal_approx(initial_fuel - j.fuel, measured * Journey.FUEL_RATE)
+		and is_equal_approx(initial_fuel - j.fuel, measured * initial_rate)
 		and is_equal_approx(initial_oil - j.oil, measured * Journey.OIL_RATE)
-		and is_equal_approx(initial_tires - j.tires, measured * Journey.TIRE_RATE), "Curve and reverse odometer, fuel and wear")
+		and is_equal_approx(initial_tires - j.tires, measured * tire_rate), "Curve and reverse odometer, fuel and loaded tyre wear")
 	j.route_pose = car.route_pose()
 	j.record_stop_visit("lookout:107:8")
 	var slot := "user://roadward_route_pose_%d.json" % OS.get_process_id()
@@ -288,7 +300,7 @@ func test_route_motion(car: Vehicle) -> void:
 		"Intersecting geometry without a node cannot transfer vehicle")
 	car.reset_pose(150)
 	car.rotation.y = -PI/2
-	for i in 720:
+	for i in 1050:
 		car._advance(1.0/60,1,0,0)
 	check(car.position.x > 100 and car._road_distance > 20 and car.speed < Vehicle.MAX_SPEED * 0.70,
 		"Car can leave the asphalt and sustain a reduced cross-country speed (x=%f, offset=%f, v=%f)" % [car.position.x,car._road_distance,car.speed])
@@ -356,7 +368,7 @@ func _test_controls(car: Vehicle) -> void:
 	_axis(JOY_AXIS_LEFT_X, 1.0)
 	for i in 12:
 		car.drive(0.1,true)
-	check(half_gas > 0.0 and half_gas < 0.7 and car.speed > 5.0 and car.position.x > 0.0,"Analog acceleration and steering")
+	check(half_gas > 0.0 and half_gas < 0.7 and car.speed > 4.2 and car.speed < 4.75 and car.position.x > 0.0,"Analog acceleration and steering")
 	_axis(JOY_AXIS_TRIGGER_RIGHT, 0.0)
 	_axis(JOY_AXIS_LEFT_X, 0.0)
 	_axis(JOY_AXIS_TRIGGER_LEFT, 1.0)

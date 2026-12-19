@@ -1,0 +1,20 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/road_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"pups"
+title = "Следы в пыли"
+prop = "bench"
+scene_kind = "crossing"
+regions = PackedInt32Array(0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
+hours = Vector2(0,24)
+weather = PackedStringArray()
+setup = "У дороги следы щенков. Они скрылись под старой скамейкой."
+action = "Оставить корм"
+cost = "food"
+reward = "reputation"
+outcome = "Щенки вышли из укрытия к хозяину."
+minutes = 15
+once = true

@@ -1,0 +1,14 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/audio/track_def.gd" id="1"]
+[ext_resource type="AudioStream" path="res://assets/music/road_15_0.ogg" id="2"]
+[ext_resource type="AudioStream" path="res://assets/music/road_15_1.ogg" id="3"]
+[ext_resource type="AudioStream" path="res://assets/music/road_15_2.ogg" id="4"]
+
+[resource]
+script = ExtResource("1")
+style = "Акустика"
+mood = "Бодрое"
+region = "Горы"
+tempo = 105
+tracks = Array[AudioStream]([ExtResource("2"), ExtResource("3"), ExtResource("4")])

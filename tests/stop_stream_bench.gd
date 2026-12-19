@@ -7,28 +7,18 @@ class ProfileWorld extends "res://scripts/world/world.gd":
 	var roads_us := 0
 	var decor_us := 0
 	var chunks_built := 0
-	func _make_chunk(index: int, route: int) -> Node3D:
+	func track(_key: Vector2i, times: Dictionary) -> void:
 		chunks_built += 1
-		return super._make_chunk(index,route)
-	func _terrain_mesh(node: Node3D,index: int) -> void:
-		var start := Time.get_ticks_usec()
-		super._terrain_mesh(node,index)
-		terrain_us += Time.get_ticks_usec()-start
-	func _road(mesh: SurfaceTool,trim: SurfaceTool,origin: Vector3,index: int,id: String,batches: Array = []) -> bool:
-		var start := Time.get_ticks_usec()
-		var result := super._road(mesh,trim,origin,index,id,batches)
-		roads_us += Time.get_ticks_usec()-start
-		return result
-	func _roadside(batches: Array, origin: Vector3, id: String, span: int, half: float, bank: float, a: Array, b: Array) -> void:
-		var start := Time.get_ticks_usec()
-		super._roadside(batches,origin,id,span,half,bank,a,b)
-		decor_us += Time.get_ticks_usec()-start
+		terrain_us += times.terrain
+		roads_us += times.road
+		decor_us += times.decor
 
 func scenario() -> void:
 	var profile := "--profile" in OS.get_cmdline_user_args()
 	if profile:
 		game.world.free()
 		game.world = ProfileWorld.new()
+		game.world.chunk_ready.connect(game.world.track)
 		game.world.trip = game.journey
 		car.road_world = game.world
 		game.add_child(game.world)

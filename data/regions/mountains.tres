@@ -1,0 +1,43 @@
+[gd_resource type="Resource" script_class="RegionData" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/region_data.gd" id="1"]
+[ext_resource type="Resource" path="res://data/stories/stops.tres" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = 5
+biome = "Горы"
+density = 35
+amplitude = 1.45
+frequency = 0.0074
+formation_falloff_m = 52
+surface = "asphalt"
+secondary_surfaces = {"gravel": 0.28, "dirt": 0.18}
+wear = 0.42
+flora = "conifer"
+flora_weights = {"conifer": 7, "scrub": 2}
+flora_seasons = {"conifer": Vector4(1, 0.98, 0.9, 0.96), "scrub": Vector4(0.91, 0.83, 0.49, 1)}
+flora_night = {"conifer": 1, "scrub": 0.94}
+fauna = "deer"
+fauna_weights = {"deer": 3, "bear": 1, "wolf": 2, "sheep": 2}
+civilization = 0.1
+decay_m = 200000
+forest_sound = 0.18
+music = "Дорожное радио"
+weather_table = "Горы"
+roadside = {"marker_interval_m": 100, "lamp_radius_m": 300, "bus_interval_m": 1500, "rail_radius_m": 80, "rail_drop_m": 2, "poster_radius_m": 3000, "vegetation": "conifer"}
+name_root = "Камен"
+poi_pool = {"Лагерь": 3, "Заправка": 1, "Смотровая": 4, "Гараж": 2, "Дом дорожника": 2, "Метеопост": 2, "Кафе": 2, "Ферма": 1}
+event_pool = {"abandoned_van": 2, "mud": 3, "radiator": 1, "roadside_swap": 2, "sheep": 3, "deer": 1, "letter": 2, "lost_dog": 3, "flood": 1, "guitar": 2, "comet": 3, "aurora": 1, "flat_tire": 2, "battery": 3, "spark": 1, "tow": 2, "canvas": 3, "marker": 1, "diesel": 2, "relay": 3, "bridge": 1, "lantern": 2, "postcards": 2, "campfire": 3, "water": 1, "watchman": 3, "wool": 2, "pups": 1, "fox": 2, "hare": 3, "bear": 2, "wolf": 3, "owl": 1, "flock": 2, "tracks": 3}
+ground = Color(0.556863, 0.592157, 0.505882, 1)
+foliage = Color(0.388235, 0.494118, 0.411765, 1)
+fog_color = Color(0.698039, 0.741176, 0.788235, 1)
+light_tint = Color(0.951686, 0.958588, 0.966118, 1)
+shoulder = Color(0.565490, 0.593725, 0.524706, 1)
+secondary_biomes = PackedStringArray("Хвойный лес", "Пустыня", "Степь")
+story_pool = ExtResource("2")
+resident_roles = PackedStringArray("спасатель", "геодезист", "инструктор")
+resident_shifts = PackedInt32Array(0, 1, 2, 3)
+residents = PackedStringArray("Гроза", "Иволга", "Ручей", "Туман", "Плющ", "Калина")
+albums = PackedInt32Array(5, 15, 19)
+ambience = PackedStringArray("wind", "echo", "birds", "owl")

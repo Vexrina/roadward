@@ -1,11 +1,16 @@
 ﻿extends SceneTree
 
+class TestJourney extends "res://scripts/journey/journey.gd":
+	func save_game(_path: String = PERSIST_PATH, _background := false) -> bool:
+		return true
+
 # Optional live test, requires a signed-in Steam client.
 func _init() -> void:
 	call_deferred("_test")
 
 func _test() -> void:
 	var game = preload("res://scenes/main.tscn").instantiate()
+	game.journey = TestJourney.new()
 	root.add_child(game)
 	game._steam_start(true,0)
 	var deadline := Time.get_ticks_msec()+20000

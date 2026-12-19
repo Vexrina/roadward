@@ -1,0 +1,22 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/poncho.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"poncho"
+label_key = "ITEM_PONCHO"
+label = "Дождевик"
+group = "clothes"
+mass_kg = 0.57
+value = 4
+rarity = "uncommon"
+durability = 80
+equip_slot = "torso"
+warmth = 0.2
+rain = 0.9
+wind = 0.72
+visibility = 0.7
+tags = PackedStringArray("crate", "awning", "trunk")
+scene = ExtResource("2")

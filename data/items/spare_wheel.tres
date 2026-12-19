@@ -1,0 +1,16 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/spare_wheel.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"spare_wheel"
+label_key = "ITEM_SPARE_WHEEL"
+label = "Запасное колесо"
+group = "part"
+mass_kg = 18
+volume = Vector3i(2, 3, 2)
+value = 9
+tags = PackedStringArray("service", "heavy")
+scene = ExtResource("2")

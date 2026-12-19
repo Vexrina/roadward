@@ -1,4 +1,9 @@
 extends SceneTree
+
+class TestJourney extends "res://scripts/journey/journey.gd":
+	func save_game(_path: String = PERSIST_PATH, _background := false) -> bool:
+		return true
+
 ## Run twice with the same temporary settings path, first with --set, then without.
 func _init() -> void:
 	call_deferred("_run")
@@ -7,6 +12,7 @@ func _run() -> void:
 	var args := OS.get_cmdline_user_args()
 	var game = load("res://scenes/main.tscn").instantiate()
 	game.settings_path = args[0]
+	game.journey = TestJourney.new()
 	root.add_child(game)
 	await process_frame
 	if "--set" in args:

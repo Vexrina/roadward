@@ -1,0 +1,16 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/spark_plug.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"spark_plug"
+label_key = "ITEM_SPARK_PLUG"
+label = "Свеча зажигания"
+group = "part"
+mass_kg = 0.07
+stack_max = 6
+value = 2
+tags = PackedStringArray("crate", "trunk", "shelf")
+scene = ExtResource("2")

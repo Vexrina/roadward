@@ -1,0 +1,20 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/road_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"heron"
+title = "Цапля у воды"
+prop = "net"
+scene_kind = "crossing"
+regions = PackedInt32Array(2, 4, 9)
+hours = Vector2(0,24)
+weather = PackedStringArray()
+setup = "Птица запуталась в рыболовной леске."
+action = "Освободить крыло"
+cost = ""
+reward = "reputation"
+outcome = "Над водой медленно расправились крылья."
+minutes = 5
+once = true

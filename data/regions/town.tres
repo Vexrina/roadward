@@ -1,0 +1,43 @@
+[gd_resource type="Resource" script_class="RegionData" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/region_data.gd" id="1"]
+[ext_resource type="Resource" path="res://data/stories/stops.tres" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = 7
+biome = "Малый город"
+density = 20
+amplitude = 0.75
+frequency = 0.0067
+formation_falloff_m = 42
+surface = "asphalt"
+secondary_surfaces = {"gravel": 0.28, "dirt": 0.18}
+wear = 0.12
+flora = "deciduous"
+flora_weights = {"deciduous": 7, "scrub": 2}
+flora_seasons = {"deciduous": Vector4(1, 0.65, 0.14, 0.76), "scrub": Vector4(0.91, 0.83, 0.49, 1), "flowers": Vector4(0.89, 0.15, 0, 1)}
+flora_night = {"deciduous": 0.98, "scrub": 0.94, "flowers": 0.09}
+fauna = "fox"
+fauna_weights = {"fox": 1, "hare": 3, "owl": 1}
+civilization = 1.0
+decay_m = 220000
+forest_sound = 0
+music = "Дорожное радио"
+weather_table = "Малый город"
+roadside = {"marker_interval_m": 100, "lamp_radius_m": 300, "bus_interval_m": 1500, "rail_radius_m": 80, "rail_drop_m": 2, "poster_radius_m": 3000, "vegetation": "deciduous"}
+name_root = "Завод"
+poi_pool = {"Лагерь": 3, "Заправка": 6, "Смотровая": 1, "Гараж": 2, "Дом дорожника": 2, "Метеопост": 2, "Кафе": 4, "Ферма": 1}
+event_pool = {"mud": 2, "radiator": 3, "roadside_swap": 1, "letter": 1, "lost_dog": 2, "guitar": 1, "comet": 2, "flat_tire": 1, "battery": 2, "spark": 3, "tow": 1, "canvas": 2, "marker": 3, "relay": 2, "lantern": 1, "baker": 2, "postcards": 1, "campfire": 2, "watchman": 2, "seedlings": 2, "pups": 3, "fox": 1, "hare": 2, "owl": 3, "tracks": 2}
+ground = Color(0.541176, 0.596078, 0.494118, 1)
+foliage = Color(0.454902, 0.568627, 0.407843, 1)
+fog_color = Color(0.686275, 0.698039, 0.678431, 1)
+light_tint = Color(0.949804, 0.951686, 0.948549, 1)
+shoulder = Color(0.552941, 0.596863, 0.515294, 1)
+secondary_biomes = PackedStringArray("Пригород", "Побережье")
+story_pool = ExtResource("2")
+resident_roles = PackedStringArray("водитель автобуса", "фельдшер", "связист")
+resident_shifts = PackedInt32Array(0, 1, 2, 3)
+residents = PackedStringArray("Берег", "Грач", "Кедр", "Скворец", "Гроза", "Иволга")
+albums = PackedInt32Array(7, 17, 1)
+ambience = PackedStringArray("wind", "streets", "birds", "dog")

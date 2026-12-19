@@ -1,0 +1,43 @@
+[gd_resource type="Resource" script_class="RegionData" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/region_data.gd" id="1"]
+[ext_resource type="Resource" path="res://data/stories/stops.tres" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = 0
+biome = "Степь"
+density = 28
+amplitude = 1.0
+frequency = 0.006
+formation_falloff_m = 42
+surface = "asphalt"
+secondary_surfaces = {"gravel": 0.28, "dirt": 0.18}
+wear = 0.38
+flora = "grass"
+flora_weights = {"grass": 7, "scrub": 2}
+flora_seasons = {"grass": Vector4(1, 0.54, 0.11, 0.73), "scrub": Vector4(0.91, 0.83, 0.49, 1), "flowers": Vector4(0.89, 0.15, 0, 1)}
+flora_night = {"grass": 0.77, "scrub": 0.94, "flowers": 0.09}
+fauna = "fox"
+fauna_weights = {"hare": 3, "fox": 2, "sheep": 4, "owl": 1}
+civilization = 0.2
+decay_m = 150000
+forest_sound = 0
+music = "Дорожное радио"
+weather_table = "Степь"
+roadside = {"marker_interval_m": 100, "lamp_radius_m": 300, "bus_interval_m": 1500, "rail_radius_m": 80, "rail_drop_m": 2, "poster_radius_m": 3000, "vegetation": "grass"}
+name_root = "Яров"
+poi_pool = {"Лагерь": 3, "Заправка": 2, "Смотровая": 4, "Гараж": 2, "Дом дорожника": 2, "Метеопост": 2, "Кафе": 2, "Ферма": 4}
+event_pool = {"abandoned_van": 2, "mud": 1, "radiator": 2, "roadside_swap": 3, "sheep": 1, "letter": 3, "lost_dog": 1, "guitar": 3, "comet": 1, "flat_tire": 3, "battery": 1, "spark": 2, "tow": 3, "canvas": 1, "marker": 2, "diesel": 3, "bridge": 2, "baker": 1, "jam": 2, "postcards": 3, "campfire": 1, "water": 2, "milk": 3, "wool": 3, "seedlings": 1, "pups": 2, "fox": 3, "hare": 1, "owl": 2, "flock": 3, "tracks": 1}
+ground = Color(0.721569, 0.678431, 0.450980, 1)
+foliage = Color(0.556863, 0.600000, 0.349020, 1)
+fog_color = Color(0.764706, 0.752941, 0.670588, 1)
+light_tint = Color(0.962353, 0.960471, 0.947294, 1)
+shoulder = Color(0.697255, 0.662745, 0.480784, 1)
+secondary_biomes = PackedStringArray("Смешанный лес", "Пустыня", "Пригород", "Побережье")
+story_pool = ExtResource("2")
+resident_roles = PackedStringArray("чабан", "агроном", "водитель зерновоза")
+resident_shifts = PackedInt32Array(0, 0, 1, 2)
+residents = PackedStringArray("Клён", "Восток", "Берег", "Грач", "Кедр", "Скворец")
+albums = PackedInt32Array(0, 10, 4)
+ambience = PackedStringArray("wind", "grass", "birds", "insects", "crickets")

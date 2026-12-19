@@ -30,10 +30,21 @@ func scenario() -> void:
 			press_e()
 			game.body.find_child("ConfirmSleep",true,false).pressed.emit()
 			if not require(is_equal_approx(game.journey.elapsed,start + hours), "Commit "+place): return
+			if not finish_sleep(place): return
 			pending.erase(place)
 			print("confirmed roadside ",place," at ",target.global_position," +",hours,"h")
 			if pending.is_empty(): return
 	require(pending.is_empty(), "Missing E interaction for "+str(pending))
+
+func finish_sleep(place: String) -> bool:
+	var action := "rest" if place=="chair" else "sleep" if place=="car" else "sleep_"+place
+	if not require(car.driver.active_action==action,"Sleep pose for "+place): return false
+	var feet: Vector3 = car._walk_pos
+	for tick in 60:
+		car._update_camera(.05,false)
+		if tick==27 and action.begins_with("sleep_"):
+			if not require(car.driver.sleep_blend>.95 and game.resolve_interaction().is_empty(),"Lie down before interacting again"): return false
+	return require(car.driver.active_action.is_empty() and car._walk_pos==feet,"Wake up at the original position")
 
 func aim_at_sleeping_place(target: Node3D) -> bool:
 	var at := target.global_position
@@ -90,6 +101,7 @@ func compare_prival_beds() -> void:
 		var expected: float = game.sleep_offer.after
 		game.body.find_child("ConfirmSleep",true,false).pressed.emit()
 		if not require(is_equal_approx(j.restedness,expected) and game.page == "", "Forecast matches wake-up for "+place): return
+		if not finish_sleep(place): return
 		print("Prival E ",place," at 22:00 outside=%.2fC hours=%.2f restedness=20 -> %.2f stamina=%.2f wake=%.2f" % [
 			temperature,j.elapsed,j.restedness,j.energy,j.hour])
 		gains.append(j.restedness)

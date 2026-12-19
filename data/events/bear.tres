@@ -1,0 +1,20 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/road_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"bear"
+title = "Медведица с малышом"
+prop = "prints"
+scene_kind = "crossing"
+regions = PackedInt32Array(1, 2, 5)
+hours = Vector2(0,24)
+weather = PackedStringArray()
+setup = "На краю леса мелькнула бурая спина."
+action = "Замереть и ждать"
+cost = ""
+reward = "rest"
+outcome = "Медвежонок догнал мать, и лес стих."
+minutes = 5
+once = true

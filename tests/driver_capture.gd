@@ -108,7 +108,7 @@ func scenario() -> void:
 	press_e()
 	if not require(game.page == "sleep" and game.journey.elapsed == before,"E opens sleep estimate"): return
 	game.body.find_child("ConfirmSleep",true,false).pressed.emit()
-	if not require(is_equal_approx(game.journey.elapsed,before+forecast.hours) and car.driver.active_action == "rest","Confirmed sleep once"): return
+	if not require(is_equal_approx(game.journey.elapsed,before+forecast.hours) and car.driver.active_action == "sleep_ground","Confirmed sleep once"): return
 	car._look.y = -.30
 	await frames(20)
 	await shot("driver-rest")

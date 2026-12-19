@@ -25,15 +25,18 @@ void fragment() {
 	vec3 base = COLOR.rgb;
 	if (!OUTPUT_IS_SRGB) { base = pow(base, vec3(2.2)); }
 	ALBEDO = base * (0.97 + 0.06 * fleck - 0.035 * lane) + edge * vec3(0.016, 0.013, 0.009);
-	// Smooth, world-anchored depressions pool first. Brown gravel darkens to mud.
-	vec2 cell = world_p.xz * vec2(.37,.26);
-	vec2 w = smoothstep(vec2(0),vec2(1),fract(cell));
-	vec2 k = floor(cell);
-	float hollows = mix(mix(grain(k),grain(k+vec2(1,0)),w.x),
-		mix(grain(k+vec2(0,1)),grain(k+vec2(1)),w.x),w.y);
-	float film = wetness * smoothstep(1.04-wetness*.5,1.05-wetness*.34,hollows);
-	float earth = smoothstep(.02,.12,COLOR.r-COLOR.b);
-	ALBEDO *= 1.0-wetness*(.06+.14*earth);
-	ALBEDO = mix(ALBEDO, mix(vec3(.16,.23,.26), vec3(.19,.14,.09),earth),film*.63);
-	ROUGHNESS = mix(.92,.2,film);
+	ROUGHNESS = .92;
+	if (wetness > 0.0) {
+		// Smooth, world-anchored depressions pool first. Brown gravel darkens to mud.
+		vec2 cell = world_p.xz * vec2(.37,.26);
+		vec2 w = smoothstep(vec2(0),vec2(1),fract(cell));
+		vec2 k = floor(cell);
+		float hollows = mix(mix(grain(k),grain(k+vec2(1,0)),w.x),
+			mix(grain(k+vec2(0,1)),grain(k+vec2(1)),w.x),w.y);
+		float film = wetness * smoothstep(1.04-wetness*.5,1.05-wetness*.34,hollows);
+		float earth = smoothstep(.02,.12,COLOR.r-COLOR.b);
+		ALBEDO *= 1.0-wetness*(.06+.14*earth);
+		ALBEDO = mix(ALBEDO, mix(vec3(.16,.23,.26), vec3(.19,.14,.09),earth),film*.63);
+		ROUGHNESS = mix(.92,.2,film);
+	}
 }

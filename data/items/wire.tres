@@ -1,0 +1,15 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/wire.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"wire"
+label_key = "ITEM_WIRE"
+label = "Медная проволока"
+group = "material"
+mass_kg = 0.36
+stack_max = 6
+tags = PackedStringArray("crate", "trunk", "awning")
+scene = ExtResource("2")

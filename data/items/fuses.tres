@@ -1,0 +1,16 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/fuses.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"fuses"
+label_key = "ITEM_FUSES"
+label = "Коробочка предохранителей"
+group = "part"
+mass_kg = 0.08
+stack_max = 6
+value = 2
+tags = PackedStringArray("crate", "trunk", "shelf")
+scene = ExtResource("2")

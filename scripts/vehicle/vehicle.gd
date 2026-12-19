@@ -5,13 +5,33 @@ extends Node3D
 const MAX_SPEED := 32.0
 const REVERSE_SPEED := 5.0
 const PAINT_COLORS := [Color("#bb934e"), Color("#628f84"), Color("#bc7054"), Color("#846678")]
+const Stable := preload("res://scripts/world/stable_hash.gd")
+const Catalog := preload("res://scripts/station/loot_catalog.gd")
 var road_world: Node3D
+var _trip
+var loaded_mass := 1350.0
+var loaded_center := Vector3.ZERO
+var _cargo := preload("res://scripts/vehicle/cargo_view.gd").new()
+var _load_revision := -1
+var _last_inventory
+var _impact_cooldown := 0.0
+var _shell := Node3D.new()
+var _gear := 0
+const RoadSplashes := preload("res://scripts/vehicle/road_splashes.gd")
+var _dirt := ShaderMaterial.new()
+var _splashes := ShaderMaterial.new()
+var _custom_panels := {}
+var _album: Resource
+var _track := 0
+var _station := -1
+var _music: AudioStreamPlayer
 var speed_limit_factor := 1.0
 var mouse_sensitivity := 1.0
 var camera_shake_enabled := false
-const CHASE_PIVOT := Vector3(0, 1.12, 0)
 var _rig := preload("res://scripts/vehicle/camera_rig.gd").new()
 var _crouching := false
+var _still_seconds := 0.0
+var _prone_progress := 0.0
 var _upgrades: Array[Node3D] = []
 var _pet_model := Node3D.new()
 var _pet_fur := StandardMaterial3D.new()
@@ -21,6 +41,7 @@ var environment_sample := {}
 var tire_condition := 100.0
 var tire_type := "summer"
 var _pressure_needle: Node3D
+var _player := Node3D.new()
 var _pressure_label := Label3D.new()
 var _disc := ""
 var _radio_beat := 0
@@ -30,23 +51,25 @@ var _collision_query := PhysicsRayQueryParameters3D.new()
 var _chassis_query := PhysicsShapeQueryParameters3D.new()
 var driver = preload("res://scenes/driver/driver.tscn").instantiate()
 var passenger_view := false
+var passengers := preload("res://scripts/vehicle/passengers.gd").new()
 var return_to_exterior := false
 var doorway_elapsed := 1.0
 var doorway_from := Transform3D.IDENTITY
 const DOORWAY_SECONDS := 0.32
 var remote_driver: Dictionary = {}
 var _steering_wheel := Node3D.new()
+var _gear_lever := Node3D.new()
 var _speed_needle: Node3D
 var _rev_needle: Node3D
 var _fuel_needle: Node3D
 var tank_percent := 78.0
 const Config = preload("res://scripts/vehicle/vehicle_config.gd")
 @export var config: Config = preload("res://scripts/vehicle/wagon.tres")
-const TREAD := 1.88
 const DRIVER_EYE := Vector3(-0.44, 1.59, -0.10)
 var _wheel_ray := PhysicsRayQueryParameters3D.new()
 var _heights := PackedFloat32Array([0, 0, 0, 0])
 var _loads := PackedFloat32Array([0, 0, 0, 0])
+var _wheel_grip := PackedFloat32Array([1, 1, 1, 1])
 var _vertical_speed := 0.0
 var _pitch_rate := 0.0
 var _roll_rate := 0.0
@@ -80,11 +103,23 @@ var _walk_pos := Vector3.ZERO
 var _jump_speed := 0.0
 var _jump_held := false
 var _body := Node3D.new()
+var _rear_bench: Node3D
+var _bed: Node3D
+var _hood: Node3D
+var _hood_angle := 0.0
+var _hood_edge := Vector3.ZERO
+var _oil_cap: MeshInstance3D
+var _hatch_angle := 0.0
+var _hatch_height := 0.0
+var _dirt_level := 0.0
+var _glass_inside := false
 var trunk_open := false
 var cargo_tray: MeshInstance3D
 var hatch: MeshInstance3D
-var carried_can: Node3D
-var cargo_can: Node3D
+var carried_can: Node3D:
+	get: return _cargo.carried_can if _cargo.carried_can else carried_can
+var cargo_can: Node3D:
+	get: return _cargo.cargo_can if _cargo.cargo_can else cargo_can
 var _camera := Camera3D.new()
 var _paint := StandardMaterial3D.new()
 var _materials := {}
@@ -93,6 +128,11 @@ var _wheel_mesh := CylinderMesh.new()
 var _wheels: Array[Node3D] = []
 var _windows: Array[MeshInstance3D] = []
 var _lights: Array[SpotLight3D] = []
+var _headlights_ready := false
+const Bank := preload("res://scripts/audio/sound_bank.gd")
+var shelter := 0.0
+var _load_sound: AudioStreamPlayer
+var _engine_load := 0.0
 var _engine: AudioStreamPlayer
 var _radio: AudioStreamPlayer
 var _radio_on := false
@@ -108,19 +148,23 @@ func _ready() -> void:
 	_paint.albedo_color = Color("#628f84")
 	_paint.roughness = 0.72
 	add_child(_body)
+	_body.add_child(_shell)
+	_body.add_child(_cargo)
+	_body.add_child(passengers)
 	_build_car()
 	_build_cabin()
 	_wheel_ray.collision_mask = 4
 	_collision_query.collision_mask = 2
 	var hull := BoxShape3D.new()
-	hull.size = Vector3(1.86, 1.12, 4.1)
+	hull.size = config.hull_size
 	_chassis_query.shape = hull
 	_chassis_query.collision_mask = 2
 	_chassis_query.margin = 0.025
 	add_child(_camera)
 	add_child(_rig)
 	_rig.attach(_camera, self)
-	add_child(driver)
+	_body.add_child(driver)
+	_apply_config()
 	carried_can = _can(_camera, Vector3(0.39,-0.28,-0.72))
 	cargo_can = _can(_body, Vector3(0,1.36,1.89))
 	_camera.fov = 64.0
@@ -131,21 +175,103 @@ func _ready() -> void:
 	if DisplayServer.get_name() != "headless":
 		_setup_audio()
 
+func configure_trip(trip) -> void:
+	_trip = trip
+	_load_revision = -1
+	if config != trip.vehicle_config:
+		config = trip.vehicle_config
+		_wheels.clear()
+		_windows.clear()
+		_lights.clear()
+		_headlights_ready = false
+		_custom_panels.clear()
+		_shell.free()
+		_shell = Node3D.new()
+		_body.add_child(_shell)
+		_build_car()
+		_apply_config()
+	_sync_payload()
+
+func _apply_config() -> void:
+	loaded_mass = config.mass_kg
+	loaded_center = Vector3.UP*config.center_of_mass_height
+	_rig.chase_offset = config.chase_offset
+	_rig.pivot = config.chase_pivot
+	_steering_wheel.position = config.steering_wheel
+	_gear_lever.position = config.gear_lever
+	_player.position = config.radio
+	driver.configure(config)
+	_chassis_query.shape.size = config.hull_size
+	_cargo.configure(config,_camera)
+	var ignored: Array[RID] = []
+	for marker in _cargo.markers: ignored.append(marker.get_rid())
+	_chassis_query.exclude = ignored
+	_collision_query.exclude = ignored
+	_rig.ignore_markers(ignored)
+
+func _sync_payload() -> void:
+	if not _trip: return
+	var inventory = _trip.inventory
+	if _last_inventory != inventory or _load_revision != inventory.revision:
+		_last_inventory = inventory
+		_load_revision = inventory.revision
+		var mass: float = inventory.cargo_mass()
+		loaded_mass = config.mass_kg + mass
+		loaded_center = (Vector3.UP*config.center_of_mass_height*config.mass_kg + inventory.cargo_center()*mass)/loaded_mass
+		loaded_center.x = clampf(loaded_center.x,-.14,.14)
+		if not passenger_view:
+			driver.dress(_trip.appearance,inventory.outfit())
+	_cargo.display(inventory,on_foot,_camera,trunk_open)
+	if not passenger_view:
+		driver.carrying = _cargo._hand != null and _cargo._hand.heavy()
+		driver.held_item = _cargo._hand.id if driver.carrying else ""
+		driver.can_side = int(signf(_cargo.can_rest.origin.x)) if on_foot and _cargo.carried_can else 0
+
+func _align_load() -> void:
+	var tipping: bool = driver.can_side!=0 and driver.active_action in ["pour","refuel"]
+	if not on_foot or not driver.carrying:
+		if _cargo.held.transform != Transform3D.IDENTITY: _cargo.held.transform = Transform3D.IDENTITY
+		if not on_foot or not tipping:
+			if _cargo.carried_can and _cargo.carried_can.transform!=_cargo.can_rest:
+				_cargo.carried_can.transform = _cargo.can_rest
+			return
+	var model: Node3D = _cargo.carried_can if tipping else _cargo._models.get(_cargo._hand)
+	if not model: return
+	var target: Transform3D = driver.load_pose(driver.can_side,tipping)
+	if not driver.carrying:
+		var tilt: float = driver.GESTURE.sample_baked(driver.action_time/driver.action_duration)
+		model.transform = _cargo.can_rest.interpolate_with(_cargo.held.global_transform.affine_inverse()*target,tilt)
+		return
+	_cargo.held.global_transform = target.translated_local(-model.position)
+
 func _setup_audio() -> void:
+	Bank.prepare()
+	_load_sound = AudioStreamPlayer.new()
+	_load_sound.bus = "SFX"
+	_load_sound.stream = Bank.loop("engine_load")
+	add_child(_load_sound)
 	_engine = AudioStreamPlayer.new()
 	add_child(_engine)
-	_engine.stream = _make_sound(false)
+	_engine.bus = "SFX"
+	_music = AudioStreamPlayer.new()
+	_music.bus = "Music"
+	_music.finished.connect(_next_track)
+	add_child(_music)
+	_engine.stream = Bank.loop("engine_out")
 	_engine.volume_db = -36.0
 	_radio = AudioStreamPlayer.new()
 	add_child(_radio)
-	_radio.stream = _make_sound(true)
+	_radio.bus = "Radio"
+	_radio.stream = preload("res://assets/sounds/dial.ogg")
 	_radio.volume_db = -24.0
 	_bass = AudioStreamPlayer.new()
 	_bass.stream = _radio.stream
 	add_child(_bass)
+	_bass.bus = "Radio"
 	_rain_player = AudioStreamPlayer.new()
 	add_child(_rain_player)
-	_rain_player.stream = _make_rain()
+	_rain_player.bus = "Ambience"
+	_rain_player.stream = Bank.loop("rain")
 	_rain_player.volume_db = -36.0
 
 func _material(hex: String) -> StandardMaterial3D:
@@ -178,83 +304,228 @@ func _can(parent: Node3D, at: Vector3) -> Node3D:
 	return can
 
 func show_cargo(held: bool, stored: bool) -> void:
-	carried_can.visible = on_foot and held
-	cargo_can.visible = trunk_open and stored
-	hatch.rotation.x = -1.25 if trunk_open else 0.0
-	hatch.position.y = 1.84 if trunk_open else 1.22
+	_sync_payload()
+	carried_can.visible = on_foot and (held or _cargo.carried_can != null)
+	cargo_can.visible = trunk_open and (stored or _cargo.cargo_can != null)
+	hatch.rotation.x = _hatch_angle + (config.hatch_angle if trunk_open else 0.0)
+	hatch.position.y = _hatch_height + (config.hatch_lift if trunk_open else 0.0)
 
 func _build_car() -> void:
+	_dirt.shader = preload("res://scripts/vehicle/dirt.gdshader")
+	_splashes.shader = preload("res://scripts/vehicle/road_splashes.gdshader")
+	_material("#49605e").transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	if config.body_model:
+		_load_body()
+	else:
+		_build_wagon()
+	_hood_angle = _hood.rotation.x
+	_hood_edge = Vector3(0,0,-config.hull_size.z*.5-_hood.position.z)
+	for panel in _hood.get_children():
+		if panel is MeshInstance3D:
+			_hood_edge = panel.transform*Vector3(0,0,panel.get_aabb().position.z)
+			break
+	var edge := _shell.to_local(_hood.to_global(_hood_edge))
+	_part(_shell,edge+Vector3(0,.01,.35),Vector3(1.34,.026,.64),_material("#384246"))
+	_oil_cap = _part(_shell,edge+Vector3(-.14,.033,.095),Vector3(.048,.027,.048),_material("#e3b454"),_wheel_mesh)
+	_hatch_angle = hatch.rotation.x
+	_hatch_height = hatch.position.y
+	_sync_glass(not on_foot and cockpit)
 	var cream := _material("#e3d8b8")
 	var metal := _material("#879387")
 	var rubber := _material("#303a39")
-	var glass := _material("#49605e")
-	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	glass.albedo_color.a = 0.26
-	var lamp := _material("#ffe9a8")
-	var tail := _material("#ae4439")
 	var leather := _material("#9b6546")
-	_part(_body, Vector3(0,0.55,0), Vector3(1.84,0.33,3.98), rubber)
-	for side in [-1, 1]:
-		_part(_body, Vector3(side * 0.925,0.83,0), Vector3(0.09,0.51,4.14), _paint)
-	_part(_body, Vector3(0,0.83,-1.55), Vector3(1.81,0.51,1.04), _paint)
-	_part(_body, Vector3(0,0.83,1.8), Vector3(1.81,0.51,0.54), _paint)
-	_part(_body, Vector3(0,1.08,-1.47), Vector3(1.86,0.12,1.12), _paint)
-	_part(_body, Vector3(0,1.82,0.36), Vector3(1.78,0.15,2.7), cream)
-	cargo_tray = _part(_body, Vector3(0,1.16,1.89), Vector3(1.47,0.06,0.46), rubber)
-	hatch = _part(_body, Vector3(0,1.19,1.90), Vector3(1.63,0.09,0.55), _paint)
-	_part(_body, Vector3(0,1.09,2.0), Vector3(1.92,0.14,0.14), _paint)
-	_windows.append(_part(_body, Vector3(0,1.43,1.67), Vector3(1.67,0.62,0.07), glass))
-	var front := _part(_body, Vector3(0,1.44,-1.02), Vector3(1.68,0.66,0.06), glass)
-	front.rotation.x = 0.29
-	_windows.append(front)
 	for side in [-1,1]:
 		var x := float(side)
-		for pillar in [-1.02,0.24,1.62]:
-			var post := _part(_body, Vector3(x*0.86,1.43,pillar), Vector3(0.09,0.75,0.12), cream)
-			if pillar < 0:
-				post.rotation.x = 0.29
-		for center in [-0.38,0.93]:
-			_windows.append(_part(_body, Vector3(x*0.87,1.43,center), Vector3(0.05,0.59,1.15),glass))
-		_part(_body, Vector3(x*0.98,0.9,0.22), Vector3(0.03,0.05,3.56), cream)
-		_part(_body, Vector3(x*0.66,0.88,2.08), Vector3(0.35,0.18,0.06), tail)
-		_part(_body, Vector3(x*0.68,0.89,-2.085), Vector3(0.4,0.19,0.05), lamp)
-		_part(_body, Vector3(x*1.03,1.19,-0.83), Vector3(0.2,0.12,0.18), _paint)
-		for axle in [-1.32,1.28]:
+		for axle in [-config.wheelbase_m*.5-.02, config.wheelbase_m*.5-.02]:
 			var wheel := Node3D.new()
-			_body.add_child(wheel)
-			wheel.position = Vector3(x*0.94,0.4,axle)
+			_shell.add_child(wheel)
+			wheel.position = Vector3(x*config.track_m*.5,config.wheel_radius,axle)
 			_wheels.append(wheel)
-			var tire := _part(wheel, Vector3.ZERO, Vector3(0.39,0.23,0.39), rubber, _wheel_mesh)
+			var tire := _part(wheel, Vector3.ZERO, Vector3(config.wheel_radius,config.tire_width,config.wheel_radius), rubber, _wheel_mesh)
 			tire.rotation.z = PI/2.0
 			var hub := _part(wheel, Vector3(x*0.12,0,0),Vector3(0.22,0.035,0.22), metal,_wheel_mesh)
 			hub.rotation.z = PI/2.0
 		var beam := SpotLight3D.new()
-		beam.position = Vector3(x*0.65,0.9,-2.14)
+		beam.position = config.left_headlamp * Vector3(-x,1,1)
 		beam.rotation.x = -0.07
 		beam.light_color = Color("#ffe4ac")
 		beam.spot_range = 30.0
 		beam.spot_angle = 33.0
 		beam.light_energy = 1.35
 		beam.visible = false
-		_body.add_child(beam)
+		_shell.add_child(beam)
 		_lights.append(beam)
+	_build_seat(config.driver_seat)
+	if not config.passenger_seats.is_empty(): _build_seat(config.passenger_seats[0])
+	_bed = null
+	_rear_bench = null
+	if config.has_bed:
+		_bed = Node3D.new()
+		_shell.add_child(_bed)
+		_bed.position = config.bed
+		_part(_bed,Vector3.ZERO,Vector3(.72,.18,1.62),_material("#7d907d"))
+		_part(_bed,Vector3(0,.15,.565),Vector3(.58,.13,.35),cream)
+		_part(_bed,Vector3(0,.12,-.36),Vector3(.72,.08,.82),leather)
+	if config.passenger_seats.size() > 1:
+		var fabric := _material("#937653")
+		_rear_bench = Node3D.new()
+		_shell.add_child(_rear_bench)
+		_rear_bench.position = (config.passenger_seats[1]+config.passenger_seats[-1])*.5
+		_part(_rear_bench,Vector3(0,.74,0),Vector3(1.55,.22,.56),fabric)
+		_part(_rear_bench,Vector3(0,.99,.31),Vector3(1.55,.48,.15),fabric)
+		_sync_rear_seats()
+	if config.has_stove:
+		_part(_shell,config.stove-Vector3.UP*.27,Vector3(.52,.56,.58),cream)
+		_part(_shell,config.stove,Vector3(.56,.07,.61),metal)
+		for z in [-.15,.15]:
+			_part(_shell,config.stove+Vector3(0,.041,z),Vector3(.12,.02,.12),rubber,_wheel_mesh)
+
+func bed_available() -> bool:
+	return _bed!=null and not (passengers.riders.has(1) or passengers.riders.has(2))
+
+func _sync_rear_seats() -> void:
+	if not _bed or not _rear_bench: return
+	var occupied := not bed_available()
+	if occupied == _rear_bench.visible and occupied != _bed.visible: return
+	_bed.visible = not occupied
+	_rear_bench.visible = occupied
+
+func _build_seat(at: Vector3) -> void:
+	var fabric := _material("#937653")
+	_part(_shell,at+Vector3(0,.72,.073),Vector3(.66,.22,.62),fabric)
+	_part(_shell,at+Vector3(0,.98,.353),Vector3(.65,.53,.13),fabric).rotation.x = .10
+	_part(_shell,at+Vector3(0,1.34,.393),Vector3(.34,.19,.14),fabric)
+	for pleat in range(-2,3):
+		_part(_shell,at+Vector3(pleat*.10,.99,.278),Vector3(.012,.43,.009),_material("#865539")).rotation.x = .10
+
+func _anchor(model: Node, path: NodePath, at: Vector3) -> void:
+	if path.is_empty(): return
+	var target := model.get_node_or_null(path) as Node3D
+	if target: target.global_position = _shell.to_global(at)
+
+func _load_body() -> void:
+	var model := config.body_model.instantiate()
+	_shell.add_child(model)
+	_anchor(model,config.left_mirror_path,config.left_mirror)
+	_anchor(model,config.right_mirror_path,config.left_mirror*Vector3(-1,1,1))
+	_anchor(model,config.rear_window_path,config.rear_window)
+	_hood = model.get_node_or_null(config.hood_path) as Node3D
+	hatch = model.get_node_or_null(config.hatch_path) as MeshInstance3D
+	cargo_tray = model.get_node_or_null(config.tray_path) as MeshInstance3D
+	if not _hood:
+		_hood = Node3D.new()
+		_shell.add_child(_hood)
+	var trunk: Vector3 = config.cargo_points.get("trunk", Vector3(0,1,config.hull_size.z*.45))
+	if not hatch:
+		hatch = _part(_shell,trunk,Vector3(1.63,.09,.55),_paint)
+		hatch.hide()
+	if not cargo_tray:
+		cargo_tray = _part(_shell,trunk-Vector3.UP*.07,Vector3(1.47,.06,.46),_paint)
+		cargo_tray.hide()
+	var panels := model.find_children("*","MeshInstance3D",true,false)
+	if model is MeshInstance3D: panels.append(model)
+	for panel: MeshInstance3D in panels:
+		var label := String(panel.name)
+		if _matches_zone(label,config.window_zones):
+			panel.material_override = _material("#49605e")
+			_windows.append(panel)
+		elif _matches_zone(label,config.mud_zones):
+			panel.material_override = _dirt
+			RoadSplashes.attach(_shell,panel,config.wheelbase_m,_splashes)
+		elif panel == hatch or _matches_zone(label,config.paint_zones):
+			panel.material_override = _paint
+		elif _matches_zone(label,config.dirt_zones) and panel.mesh and panel.mesh.get_surface_count():
+			var base := panel.get_active_material(0) as StandardMaterial3D
+			if base:
+				panel.material_override = base.duplicate()
+				_custom_panels[panel] = base.albedo_color
+
+static func _matches_zone(label: String, prefixes: PackedStringArray) -> bool:
+	for prefix in prefixes:
+		if label.begins_with(prefix): return true
+	return false
+
+func _sync_glass(inside: bool) -> void:
+	_glass_inside = inside
+	var tint := Color("#49605e").lerp(Color("#776d57"),_dirt_level*.38)
+	tint.a = .06*_dirt_level if inside else .26 + .07*_dirt_level
+	_material("#49605e").albedo_color = tint
+	for panel in _windows: panel.visible = not inside or _dirt_level > 0
+
+func _build_wagon() -> void:
+	var cream := _material("#e3d8b8")
+	var metal := _material("#879387")
+	var rubber := _material("#303a39")
+	var glass := _material("#49605e")
+	var lamp := _material("#ffe9a8")
+	var tail := _material("#ae4439")
+	var leather := _material("#9b6546")
+	_part(_shell, Vector3(0,0.55,0), Vector3(1.84,0.33,3.98), rubber)
+	for side in [-1, 1]:
+		_part(_shell, Vector3(side * 0.925,0.83,0), Vector3(0.09,0.51,4.14), _paint)
+	_part(_shell, Vector3(0,0.83,-1.55), Vector3(1.81,0.51,1.04), _paint)
+	_part(_shell, Vector3(0,0.83,1.8), Vector3(1.81,0.51,0.54), _paint)
+	_hood = Node3D.new()
+	_shell.add_child(_hood)
+	_hood.position = Vector3(0,1.08,-.91)
+	_part(_hood, Vector3(0,0,-.56), Vector3(1.86,.12,1.12), _paint)
+	_part(_shell, Vector3(0,config.roof_height,0.36), Vector3(1.78,0.15,2.7), cream)
+	cargo_tray = _part(_shell, Vector3(0,1.16,1.89), Vector3(1.47,0.06,0.46), rubber)
+	hatch = _part(_shell, Vector3(0,1.22,1.90), Vector3(1.63,0.09,0.55), _paint)
+	_part(_shell, Vector3(0,1.09,2.0), Vector3(1.92,0.14,0.14), _paint)
+	_windows.append(_part(_shell, config.rear_window, Vector3(1.67,0.62,0.07), glass))
+	var front := _part(_shell, Vector3(0,1.44,-1.02), Vector3(1.68,0.66,0.06), glass)
+	front.rotation.x = 0.29
+	_windows.append(front)
+	for side in [-1,1]:
+		var x := float(side)
+		for pillar in [-1.02,0.24,1.62]:
+			var post := _part(_shell, Vector3(x*0.86,1.43,pillar), Vector3(0.09,0.75,0.12), cream)
+			if pillar < 0:
+				post.rotation.x = 0.29
+		for center in [-0.38,0.93]:
+			_windows.append(_part(_shell, Vector3(x*0.87,1.43,center), Vector3(0.05,0.59,1.15),glass))
+		_part(_shell, Vector3(x*0.98,0.9,0.22), Vector3(0.03,0.05,3.56), cream)
+		_part(_shell, Vector3(x*0.66,0.88,2.08), Vector3(0.35,0.18,0.06), tail)
+		_part(_shell, Vector3(x*0.68,0.89,-2.085), Vector3(0.4,0.19,0.05), lamp)
+		_part(_shell, config.left_mirror * Vector3(-x,1,1), Vector3(0.2,0.12,0.18), _paint)
+		var panel := _part(_shell, Vector3(x*.977,.77,.1),Vector3(.013,.42,3.8),_dirt)
+		RoadSplashes.attach(_shell,panel,config.wheelbase_m,_splashes)
 	for end in [-2.12,2.12]:
-		_part(_body, Vector3(0,0.58,end), Vector3(1.98,0.14,0.13), metal)
-	_part(_body, Vector3(0,0.85,2.09), Vector3(0.53,0.17,0.04), cream)
-	_part(_body, Vector3(0,1.08,-0.87), Vector3(1.74,0.16,0.3), rubber)
-	# Roof rack with a canvas roll, a suitcase and two leather straps.
+		_part(_shell, Vector3(0,0.58,end), Vector3(1.98,0.14,0.13), metal)
+	_part(_shell, Vector3(0,0.85,2.09), Vector3(0.53,0.17,0.04), cream)
+	_part(_shell, Vector3(0,1.08,-0.87), Vector3(1.74,0.16,0.3), rubber)
+	var rack := Node3D.new()
+	_shell.add_child(rack)
+	rack.position.y = config.roof_height - 1.82
 	for rail in [-0.70,0.70]:
-		_part(_body, Vector3(rail,1.96,0.44), Vector3(0.055,0.12,1.55), metal)
+		_part(rack, Vector3(rail,1.96,0.44), Vector3(0.055,0.12,1.55), metal)
 	for crossbar in [-0.26,1.13]:
-		_part(_body, Vector3(0,1.97,crossbar), Vector3(1.52,0.06,0.07), metal)
-	_part(_body, Vector3(-0.2,2.13,0.65), Vector3(0.93,0.26,0.66), leather)
+		_part(rack, Vector3(0,1.97,crossbar), Vector3(1.52,0.06,0.07), metal)
+	_part(rack, Vector3(-0.2,2.13,0.65), Vector3(0.93,0.26,0.66), leather)
 	for strap in [-0.49,0.10]:
-		_part(_body, Vector3(strap,2.14,0.65),Vector3(0.045,0.27,0.68),rubber)
-	var roll := _part(_body,Vector3(0.18,2.09,-0.11),Vector3(0.17,0.88,0.17),_material("#92875d"),_wheel_mesh)
+		_part(rack, Vector3(strap,2.14,0.65),Vector3(0.045,0.27,0.68),rubber)
+	var roll := _part(rack,Vector3(0.18,2.09,-0.11),Vector3(0.17,0.88,0.17),_material("#92875d"),_wheel_mesh)
 	roll.rotation.z = PI/2.0
 
 func set_paint(color: Color) -> void:
 	_paint.albedo_color = color
+
+func warm_headlights() -> void:
+	if _headlights_ready or DisplayServer.get_name()=="headless" or _lights.is_empty(): return
+	_headlights_ready = true
+	if _lights[0].visible: return
+	# Compile spotlight variants against the actual road and vehicle materials at load time.
+	var previews: Array[SpotLight3D] = []
+	for beam in _lights:
+		var preview := beam.duplicate() as SpotLight3D
+		preview.light_energy = .0001
+		preview.show()
+		_shell.add_child(preview)
+		previews.append(preview)
+	for i in 20: await RenderingServer.frame_post_draw
+	for preview in previews:
+		if is_instance_valid(preview): preview.queue_free()
 
 func night_lights(enabled: bool) -> void:
 	for beam in _lights:
@@ -262,6 +533,10 @@ func night_lights(enabled: bool) -> void:
 
 func set_radio(enabled: bool) -> void:
 	_radio_on = enabled
+	if not enabled and _music:
+		_music.stream_paused = false
+		_music.stop()
+		_station = -1
 
 func reset_pose(saved_distance: float) -> void:
 	doorway_elapsed = DOORWAY_SECONDS
@@ -274,12 +549,19 @@ func reset_pose(saved_distance: float) -> void:
 	position.y = 0.0
 	actual_steer_angle = 0.0
 	_spin = 0.0
+	_gear = 0
+	_orient_wheels()
+	driver.active_action = ""
+	driver.initialized = false
+	driver.seated_cached = false
+	driver.board_time = driver.BOARD_SECONDS
 	_rest_suspension()
 	speed = 0.0
 	traveled_length = 0.0
 	_steer = 0.0
 	_body.rotation = Vector3.ZERO
 	on_foot = false
+	_reset_prone()
 	_look = Vector2.ZERO
 	_walk_pos = Vector3.ZERO
 	_jump_speed = 0.0
@@ -352,6 +634,7 @@ func _door_path_clear(feet: Vector3) -> bool:
 	capsule.height = 1.65
 	var query := PhysicsShapeQueryParameters3D.new()
 	query.collision_mask = 2
+	query.exclude = _collision_query.exclude
 	query.shape = capsule
 	query.transform.origin = start + Vector3.UP * .88
 	var space := get_world_3d().direct_space_state
@@ -378,6 +661,8 @@ func toggle_foot() -> bool:
 		doorway_from = _camera.global_transform
 		doorway_elapsed = 0.0
 	on_foot = not on_foot
+	_reset_prone()
+	if not on_foot: driver.play_action("belt")
 	speed = 0.0
 	traveled_length = 0.0
 	_steer = 0.0
@@ -392,8 +677,7 @@ func toggle_foot() -> bool:
 func _unhandled_input(event: InputEvent) -> void:
 	if not _active:
 		return
-	var switch_view: bool = event is InputEventKey and event.physical_keycode == KEY_V and event.pressed and not event.echo
-	if (switch_view or event.is_action_pressed("rw_switch_camera")) and not on_foot:
+	if event.is_action_pressed("rw_switch_camera") and not on_foot:
 		return_to_exterior = false
 		cockpit = not cockpit
 		_look = Vector2.ZERO
@@ -416,6 +700,10 @@ func _bind_gamepad() -> void:
 	_bind_button("rw_crouch", JOY_BUTTON_B)
 	_bind_button("rw_jump", JOY_BUTTON_A)
 	_bind_button("rw_switch_camera", JOY_BUTTON_RIGHT_STICK)
+	var bindings := preload("res://scripts/ui/bindings.gd")
+	for action in ["rw_run","rw_crouch","rw_jump","rw_switch_camera"]:
+		if not InputMap.action_get_events(action).any(func(event): return event is InputEventKey):
+			bindings.assign(action,bindings.DEFAULTS[action])
 
 func _bind_axis(action: StringName, axis: JoyAxis, direction: float) -> void:
 	if InputMap.has_action(action):
@@ -428,13 +716,11 @@ func _bind_axis(action: StringName, axis: JoyAxis, direction: float) -> void:
 	InputMap.action_add_event(action,event)
 
 func _bind_button(action: StringName, button: JoyButton) -> void:
-	if InputMap.has_action(action):
-		return
-	InputMap.add_action(action)
+	if not InputMap.has_action(action): InputMap.add_action(action)
 	var event := InputEventJoypadButton.new()
 	event.device = -1
 	event.button_index = button
-	InputMap.action_add_event(action,event)
+	if not InputMap.action_has_event(action,event): InputMap.action_add_event(action,event)
 
 func _rotate_view(amount: Vector2) -> void:
 	_rig.note_look_input()
@@ -452,6 +738,7 @@ func _key(key: Key) -> bool:
 
 func drive(delta: float, enabled: bool, look_enabled := true) -> float:
 	_active = enabled
+	_sync_payload()
 	traveled_length = 0.0
 	var dt := clampf(delta, 0.0, 0.1)
 	var moved := 0.0
@@ -464,17 +751,17 @@ func drive(delta: float, enabled: bool, look_enabled := true) -> float:
 		moved = _advance(dt, 0.0, 1.0, 0.0)
 		if is_zero_approx(speed):
 			toggle_foot()
-	elif on_foot:
+	elif on_foot and not driver.active_action.begins_with("sleep_"):
 		var step := Vector2(float(_key(KEY_D))-float(_key(KEY_A)), float(_key(KEY_S))-float(_key(KEY_W)))
 		step += Input.get_vector("rw_left","rw_right","rw_forward","rw_back",0.15)
-		_crouching = _key(KEY_CTRL) or Input.is_action_pressed("rw_crouch")
-		_walk(dt, step, _key(KEY_SHIFT) or Input.is_action_pressed("rw_run"), _crouching, _key(KEY_SPACE) or Input.is_action_pressed("rw_jump"))
-	else:
+		_crouching = Input.is_action_pressed("rw_crouch")
+		_walk(dt, step, Input.is_action_pressed("rw_run"), _crouching, Input.is_action_pressed("rw_jump"))
+	elif not on_foot:
 		var turn := float(_key(KEY_D) or _key(KEY_RIGHT))-float(_key(KEY_A) or _key(KEY_LEFT))
 		turn = clampf(turn + Input.get_axis("rw_left","rw_right"),-1.0,1.0)
 		var gas := maxf(float(_key(KEY_W) or _key(KEY_UP)), Input.get_action_strength("rw_gas"))
 		var reverse := maxf(float(_key(KEY_S) or _key(KEY_DOWN)), Input.get_action_strength("rw_brake"))
-		moved = _advance(dt, gas, float(_key(KEY_SPACE)), turn, reverse)
+		moved = _advance(dt, gas, float(Input.is_action_pressed("rw_jump")), turn, reverse)
 	_update_camera(dt, enabled and look_enabled)
 	_update_sound(enabled, dt)
 	return moved
@@ -483,16 +770,16 @@ func physical_pose() -> Transform3D:
 	return _body.global_transform
 
 func smoothed_head() -> Vector3:
-	var head := physical_pose() * DRIVER_EYE
+	var head := physical_pose() * config.driver_eye
 	# Filter wheel vibration while keeping the eye inside the seat's head clearance on grades.
-	head.y += clampf(_head_y-head.y, -0.002, 0.002)
+	head.y += .021*tanh((_head_y-head.y)/.021)
 	return head
 
 func _rest_suspension() -> void:
 	_vertical_speed = 0.0
 	_pitch_rate = 0.0
 	_roll_rate = 0.0
-	_head_y = (physical_pose() * DRIVER_EYE).y
+	_head_y = (physical_pose() * config.driver_eye).y
 
 func _floor_height(point: Vector3) -> float:
 	if road_world and road_world.has_method("surface_at"):
@@ -517,9 +804,16 @@ func _sample_wheels() -> void:
 		var wheel := _wheels[i]
 		var point := _body.to_global(Vector3(wheel.position.x, 0.0, wheel.position.z))
 		_heights[i] = _wheel_contact_height(point)
+		if _heights[i] < point.y - droop:
+			# The tyre can bridge a narrow gap even if its centre ray misses the seam.
+			var across := _body.global_basis.x * (config.tire_width*.4)
+			var along := _body.global_basis.z * (config.wheel_radius*.2)
+			for offset: Vector3 in [across,-across,along,-along]:
+				var support := _wheel_contact_height(point+offset)
+				if support > _heights[i]: _heights[i] = support
 		deflections.append(_heights[i] - point.y)
 	# Damp suspension travel relative to the moving contact patch.
-	var grade := ((_heights[0]+_heights[2])-(_heights[1]+_heights[3])) / (2.0*WHEELBASE)
+	var grade := ((_heights[0]+_heights[2])-(_heights[1]+_heights[3])) / (2.0*config.wheelbase_m)
 	for i in 4:
 		var wheel := _wheels[i]
 		var deflection := deflections[i]
@@ -531,6 +825,9 @@ func _sample_wheels() -> void:
 		var point_speed := _vertical_speed - grade * speed - wheel.position.z * _pitch_rate + wheel.position.x * _roll_rate
 		_loads[i] = maxf(0.0, config.mass_kg * 9.81 / 4.0
 			+ deflection * config.spring_n_per_m - config.damping_ns_per_m * point_speed)
+	if _trip:
+		var total := _loads[0]+_loads[1]+_loads[2]+_loads[3]
+		for i in 4: _trip.wheel_load[i] = 4.0*_loads[i]/total if total>0 else 0.0
 
 func _integrate_springs(dt: float, acceleration: float, lateral_accel: float) -> void:
 	var lift := 0.0
@@ -538,19 +835,19 @@ func _integrate_springs(dt: float, acceleration: float, lateral_accel: float) ->
 	var roll_moment := 0.0
 	for i in 4:
 		lift += _loads[i]
-		pitch_moment -= (_wheels[i].position.z + 0.02) * _loads[i]
-		roll_moment += _wheels[i].position.x * _loads[i]
+		pitch_moment -= (_wheels[i].position.z + 0.02 - loaded_center.z) * _loads[i]
+		roll_moment += (_wheels[i].position.x - loaded_center.x) * _loads[i]
 	for i in 2:
 		if _loads[i] > 0 and _loads[i+2] > 0:
-			roll_moment += config.anti_roll_n_per_m * (_wheels[i+2].position.y - _wheels[i].position.y) * TREAD
-	var lever := config.mass_kg * config.center_of_mass_height
-	_vertical_speed += (lift / config.mass_kg - 9.81) * dt
+			roll_moment += config.anti_roll_n_per_m * (_wheels[i+2].position.y - _wheels[i].position.y) * config.track_m
+	var lever := loaded_mass * loaded_center.y
+	_vertical_speed += (lift / loaded_mass - 9.81) * dt
 	position.y += _vertical_speed * dt
-	_pitch_rate += (pitch_moment + acceleration * lever) / (config.mass_kg * 1.45) * dt
-	_roll_rate += (roll_moment + lateral_accel * lever) / (config.mass_kg * 0.72) * dt
+	_pitch_rate += (pitch_moment + acceleration * lever) / (loaded_mass * 1.45) * dt
+	_roll_rate += (roll_moment + lateral_accel * lever) / (loaded_mass * 0.72) * dt
 	_body.rotation.x = clampf(_body.rotation.x + _pitch_rate * dt, -0.75, 0.75)
 	_body.rotation.z = clampf(_body.rotation.z + _roll_rate * dt, -0.65, 0.65)
-	_head_y = lerpf(_head_y, (physical_pose() * DRIVER_EYE).y, 1.0 - exp(-dt * 14.0))
+	_head_y = lerpf(_head_y, (physical_pose() * config.driver_eye).y, 1.0 - exp(-dt * 14.0))
 
 func _orient_wheels() -> void:
 	for wheel in _wheels:
@@ -569,18 +866,18 @@ func set_environment_sample(state: Dictionary, tires := 100.0, installed_tires :
 		_pressure_label.text = "%d %s" % [roundi(pressure), "↓" if trend < -.15 else ("↑" if trend > .15 else "→")]
 
 func forecast_text() -> String:
-	if not environment_sample.has("front_direction"): return "Ожидаем сводку."
+	if not environment_sample.has("front_direction"): return tr("Ожидаем сводку.")
 	var state := environment_sample
 	var motion: Vector2 = state.front_direction
 	var compass := ["С","СВ","В","ЮВ","Ю","ЮЗ","З","СЗ"]
 	var bearing: String = compass[posmod(roundi(atan2(motion.x,-motion.y)/(PI/4)),8)]
 	var trend := "падает" if state.pressure_trend < -.15 else ("растёт" if state.pressure_trend > .15 else "стабильно")
-	return "Давление %d гПа, %s. Фронт идёт на %s. Здесь %s, прогноз — %s. В километре по курсу %s, прогноз — %s." % [
-		roundi(state.pressure_hpa),trend,bearing,_arrival_text(state.front_eta_minutes),state.forecast_weather,
-		_arrival_text(state.ahead_eta_minutes),state.ahead_weather]
+	return tr("Давление %d гПа, %s. Фронт идёт на %s. Здесь %s, прогноз — %s. В километре по курсу %s, прогноз — %s.") % [
+		roundi(state.pressure_hpa),tr(trend),tr(bearing),_arrival_text(state.front_eta_minutes),tr(state.forecast_weather),
+		_arrival_text(state.ahead_eta_minutes),tr(state.ahead_weather)]
 
 func _arrival_text(minutes: float) -> String:
-	return "кромка прошла" if minutes <= 0 else "передний край через %d мин" % ceili(minutes)
+	return tr("кромка прошла") if minutes <= 0 else tr("передний край через %d мин") % ceili(minutes)
 
 func contact_grip(offroad: float) -> float:
 	var cover_grip := config.dry_grip
@@ -594,21 +891,48 @@ func contact_grip(offroad: float) -> float:
 	var snow: float = environment_sample.get("snow",0.0)
 	var ice: float = environment_sample.get("ice",0.0)
 	var film := minf(1.0-.45*wet,minf(1.0-.50*snow,1.0-.70*ice))
-	var rubber := lerpf(.70,1.0,clampf(tire_condition/75.0,0,1))
-	if tire_type == "winter":
+	var rubber := 1.0
+	if tire_type == "studded":
+		rubber *= lerpf(.92,1.75,maxf(ice,snow))
+	elif tire_type == "allseason":
+		rubber *= lerpf(.99,1.18,maxf(ice,snow))
+	elif tire_type == "winter":
 		rubber *= lerpf(.96,1.35,maxf(snow,ice))
 	elif tire_type == "offroad":
 		rubber *= lerpf(.94,1.22,loose)
-	return lerpf(cover_grip,config.dirt_grip,offroad)*film*rubber
+	var base := lerpf(cover_grip,config.dirt_grip,offroad)*film*rubber
+	if not _trip:
+		var grip := base*lerpf(.70,1.0,clampf(tire_condition/75.0,0,1))
+		_wheel_grip.fill(grip)
+		return grip
+	_trip.loose_surface = loose
+	_trip.surface_wetness = clampf(wet,0,1)
+	var total := 0.0
+	for i in 4:
+		var tread := lerpf(.70,1.0,clampf(_trip.wheel_condition[i]/75.0,0,1))
+		var pressure := clampf(1.0-absf(_trip.wheel_pressure[i]-config.tire_pressure_bar)*.12,.64,1.0)
+		_wheel_grip[i] = base*tread*pressure
+		total += _wheel_grip[i]
+	return total*.25
+
+func _axle_grip(index: int) -> float:
+	var left := _wheel_grip[index] if _loads[index]>0 else 0.0
+	var right := _wheel_grip[index+2] if _loads[index+2]>0 else 0.0
+	return (left+right)*.5
 
 func _advance(dt: float, throttle: float, brake: float, steer: float, reverse: float = 0.0) -> float:
 	var remaining := dt
+	var changing_direction := speed*(throttle-reverse) < 0
 	var before := distance
 	var distance_rolled := 0.0
 	var budget := travel_budget
 	while remaining > 0.000001:
 		var step := minf(remaining, 1.0 / 60.0)
 		travel_budget = maxf(0.0, budget - distance_rolled)
+		if changing_direction and is_zero_approx(speed):
+			throttle = 0.0
+			reverse = 0.0
+			brake = 1.0
 		_drive_step(step, throttle, brake, steer, reverse)
 		distance_rolled += traveled_length
 		remaining -= step
@@ -619,40 +943,47 @@ func _advance(dt: float, throttle: float, brake: float, steer: float, reverse: f
 func _drive_step(dt: float, throttle: float, brake: float, steer: float, reverse: float) -> void:
 	var limit := clampf(speed_limit_factor, 0.0, 1.0)
 	var offroad := smoothstep(3.6, 6.0, _road_distance) if road_world else 0.0
-	var grip := contact_grip(offroad)
+	contact_grip(offroad)
 	_sample_wheels()
-	var front := (float(_loads[0] > 0) + float(_loads[2] > 0)) * 0.5
-	var rear := (float(_loads[1] > 0) + float(_loads[3] > 0)) * 0.5
-	var grade := ((_heights[0] + _heights[2]) - (_heights[1] + _heights[3])) / (2.0 * WHEELBASE)
+	var front := _axle_grip(0)
+	var rear := _axle_grip(1)
+	var grade := ((_heights[0] + _heights[2]) - (_heights[1] + _heights[3])) / (2.0 * config.wheelbase_m)
 	var old_speed := speed
 	var pedal := throttle - reverse
+	_engine_load = move_toward(_engine_load,0.0 if brake>0 else absf(pedal),dt*6.0)
 	var depth: float = road_world.water_depth(position.x,position.z) if road_world else 0.0
 	var braking := brake > 0.0 or (throttle > 0.0 and reverse > 0.0) or speed * pedal < 0.0
-	var resistance := lerpf(0.35, 1.8, offroad) + 0.00085 * speed * speed + depth*3.0
+	var resistance := lerpf(config.rolling_resistance, 1.8, offroad) + config.air_resistance * speed * speed + depth*3.0
 	if wheel_contacts == 0:
 		pass # Free flight preserves horizontal momentum.
 	elif depth > 0.9:
 		# Water stalls the engine. Momentum carries the chassis down the bed.
 		speed = move_toward(speed,0.0,dt*(1.9+absf(speed)*0.48)*minf(depth,2.4))
 	elif braking:
-		speed = move_toward(speed, 0.0, ((config.front_brake_n * front + config.rear_brake_n * rear) / config.mass_kg * grip * maxf(brake, maxf(throttle, reverse)) + resistance) * dt)
+		var braking_force := config.front_brake_n * front + config.rear_brake_n * rear
+		var deceleration := braking_force / loaded_mass * maxf(brake,maxf(throttle,reverse))
+		speed = move_toward(speed, 0.0, minf(9.0,deceleration + resistance) * dt)
 	else:
-		var torque := config.torque_curve.sample_baked(_engine_revs() / 6000.0)
-		var drive_force := config.engine_force_n * torque / config.mass_kg if pedal >= 0.0 else 4.0
-		speed += (drive_force * pedal * grip * rear - 9.81 * sin(atan(grade))) * dt
+		var torque := config.torque_curve.sample_baked(_engine_revs() / 6000.0) if config.torque_curve else 1.0
+		var drive_force := config.engine_force_n * torque / loaded_mass if pedal >= 0.0 else 4.0
+		var traction := front if config.drive == "front" else rear if config.drive == "rear" else (rear+front)*.5
+		# In low gear the tyre grip limits wheel force on climbs.
+		var climb := smoothstep(.08,.18,grade*signf(pedal))*(1.0-smoothstep(3,7,absf(speed)))
+		var available := lerpf(drive_force*traction,minf(drive_force,9.81*traction),climb)
+		speed += (available * pedal - 9.81 * sin(atan(grade))) * dt
 		speed = move_toward(speed, 0.0, resistance * dt)
-		var top_speed := MAX_SPEED * limit * lerpf(1.0, 0.68, offroad)
+		var top_speed := config.top_speed_mps * limit * lerpf(1.0, 0.68, offroad)
 		if speed > top_speed:
 			speed = maxf(top_speed, minf(speed, old_speed - 2.6 * dt))
 		speed = maxf(speed, -REVERSE_SPEED * limit)
 	_steer = move_toward(_steer, steer, dt * config.steer_rate)
 	var roll := signf(speed) * minf(absf(speed) * dt, travel_budget)
 	# Bicycle kinematics with a tyre-friction limit on cornering acceleration.
-	var max_curve := 9.81 * grip / maxf(1.0, speed * speed)
+	var max_curve := 9.81 * minf(front,(front+rear)*.5) / maxf(1.0, speed * speed)
 	var steering_limit := lerpf(config.max_steer_low, config.max_steer_high, minf(absf(speed) / config.steer_speed_ref, 1.0))
-	var curvature := clampf(tan(_steer * deg_to_rad(steering_limit)) / WHEELBASE, -max_curve, max_curve)
-	curvature *= front
-	actual_steer_angle = atan(curvature * WHEELBASE)
+	var front_contacts := (float(_loads[0] > 0) + float(_loads[2] > 0)) * 0.5
+	var curvature := clampf(front_contacts*tan(_steer * deg_to_rad(steering_limit)) / config.wheelbase_m, -max_curve, max_curve)
+	actual_steer_angle = atan(curvature * config.wheelbase_m)
 	var yaw_step := -roll * curvature
 	var mid_heading := rotation.y + yaw_step * 0.5
 	rotation.y = wrapf(rotation.y + yaw_step, -PI, PI)
@@ -680,12 +1011,25 @@ func _drive_step(dt: float, throttle: float, brake: float, steer: float, reverse
 	if travel_budget < INF and traveled_length >= travel_budget:
 		speed = 0.0
 	var acceleration := (speed - old_speed) / maxf(dt, 0.001)
+	var vertical := _vertical_speed
 	_integrate_springs(dt, clampf(acceleration, -12, 8), curvature * speed * speed)
+	if _trip:
+		_trip.drive_speed = speed
+		_impact_cooldown -= dt
+		var impact := Vector3(curvature*speed*speed,(_vertical_speed-vertical)/maxf(dt,.001),-acceleration)
+		if _impact_cooldown <= 0 and (absf(impact.y) > 12 or Vector2(impact.x,impact.z).length() > 6):
+			_trip.inventory.impact(impact,environment_sample.get("wetness",0))
+			_impact_cooldown = .45
+		var gear := _current_gear()
+		if gear != _gear and driver.active_action.is_empty() and not exit_pending:
+			driver.play_action("shift")
+		_gear = gear
 	_spin = fposmod(_spin - signf(roll) * traveled_length / config.wheel_radius, TAU)
 	_orient_wheels()
 
 func _walk(dt: float, input_axis: Vector2, run: bool, crouch: bool, jump: bool) -> void:
 	var direction := Vector3(input_axis.x,0,input_axis.y).limit_length(1.0).rotated(Vector3.UP,_look.x)
+	if _trip and not _trip.inventory.can_run(): run = false
 	var stride := 2.8
 	if crouch:
 		stride = 1.45
@@ -705,7 +1049,7 @@ func _walk(dt: float, input_axis: Vector2, run: bool, crouch: bool, jump: bool) 
 		var forward_step := Vector3(0, 0, step.z)
 		if _can_step(forward_step):
 			_walk_pos += forward_step
-	if absf(_walk_pos.x)<1.17 and absf(_walk_pos.z)<2.33:
+	if absf(_walk_pos.x)<1.17 and absf(_walk_pos.z)<config.hull_size.z*.5+.28:
 		if absf(previous.x)>=1.17:
 			_walk_pos.x = previous.x
 		else:
@@ -722,6 +1066,26 @@ func _walk(dt: float, input_axis: Vector2, run: bool, crouch: bool, jump: bool) 
 	_walk_pos.y = maxf(floor_y,_walk_pos.y+_jump_speed*dt)
 	if _walk_pos.y <= floor_y+0.001:
 		_jump_speed = 0.0
+	_update_prone(dt,crouch and direction.is_zero_approx() and is_zero_approx(_jump_speed))
+
+func _reset_prone() -> void:
+	_still_seconds = 0.0
+	_prone_progress = 0.0
+	if _trip: _trip.remove_meta("driver_prone")
+
+func _update_prone(dt: float, still: bool) -> void:
+	if not _trip or not on_foot: return
+	if not still and _still_seconds==0 and _prone_progress==0: return
+	# Wildlife can tick before or after the driver in the same physics frame.
+	var warning: int = _trip.get_meta("bear_warning_frame",-2)
+	var hold := still and warning>=Engine.get_physics_frames()-1
+	_still_seconds = _still_seconds+dt if hold else 0.0
+	if _still_seconds>=0.5:
+		_prone_progress = move_toward(_prone_progress,1.0,dt/0.75)
+	elif _prone_progress>0:
+		_prone_progress = move_toward(_prone_progress,0.0,dt/0.45)
+	var frozen := hold and _prone_progress>=0.9
+	if frozen!=_trip.get_meta("driver_prone",false): _trip.set_meta("driver_prone",frozen)
 
 func _update_camera(dt: float, enabled: bool) -> void:
 	if not _camera.is_inside_tree():
@@ -734,23 +1098,119 @@ func _update_camera(dt: float, enabled: bool) -> void:
 	_rev_needle.rotation.z = lerpf(2.18, -2.18, _engine_revs() / 6000.0)
 	_fuel_needle.rotation.z = lerpf(2.18, -2.18, clampf(tank_percent / 100.0, 0, 1))
 	_position_pet()
-	for panel in _windows:
-		panel.visible = not seated_inside
+	_sync_rear_seats()
+	if seated_inside != _glass_inside: _sync_glass(seated_inside)
 	var eye_height := 1.08 if _crouching else 1.65
 	_look = _rig.update_view(dt, enabled, on_foot, cockpit, _look, speed,
-		physical_pose(), smoothed_head() + (physical_pose().basis.x * 0.88 if passenger_view else Vector3.ZERO), to_global(_walk_pos + Vector3.UP * eye_height),
+		physical_pose(), smoothed_head() + physical_pose().basis * passengers.eye_offset(self), to_global(_walk_pos + Vector3.UP * eye_height),
 		road_world, camera_shake_enabled, distance)
 	if doorway_elapsed < DOORWAY_SECONDS:
 		doorway_elapsed = minf(doorway_elapsed + dt, DOORWAY_SECONDS)
 		var weight := smoothstep(0, DOORWAY_SECONDS, doorway_elapsed)
 		_camera.global_transform = doorway_from.interpolate_with(_camera.global_transform,weight)
-	var pose := remote_driver if passenger_view else driver_state()
-	driver.sync_pose(dt, _body, _steering_wheel, pose.get("walking",false),
-		to_global(pose.get("position",Vector3.ZERO)), pose.get("yaw", rotation.y),
-		pose.get("crouch",false), (on_foot or cockpit) and not passenger_view)
+	var prone := smoothstep(0,1,_prone_progress)
+	if passenger_view:
+		prone = move_toward(driver.prone_blend,remote_driver.get("prone",0.0),2.7*dt)
+		driver.look = remote_driver.get("look",Vector2.ZERO)
+		driver.sync_remote_action(remote_driver,passengers.can_side)
+		_prepare_gesture(dt,remote_driver.get("position",Vector3.ZERO))
+		driver.sync_pose(dt,_body,_steering_wheel,remote_driver.get("walking",false),
+			to_global(remote_driver.get("position",Vector3.ZERO)),remote_driver.get("yaw",rotation.y),
+			remote_driver.get("crouch",false),false,prone)
+		passengers.align_hands(driver)
+	else:
+		driver.look = _look
+		_prepare_gesture(dt,_walk_pos)
+		driver.sync_pose(dt,_body,_steering_wheel,on_foot,to_global(_walk_pos),rotation.y+_look.x,
+			_crouching,on_foot or cockpit,prone)
+		if on_foot and not _crouching and driver.active_action in ["rest","sleep"]:
+			_camera.global_position.y -= driver.posture_drop
+		elif driver.sleep_blend>0:
+			var view := Transform3D(driver.global_basis.orthonormalized(),driver.eye_position())
+			_camera.global_transform = _camera.global_transform.interpolate_with(view,driver.sleep_blend)
+		_align_load()
+	if _gear_lever.position != config.gear_lever or driver.active_action=="shift":
+		_gear_lever.position = driver.lever_position()
+	if on_foot and not passenger_view and prone>0:
+		_camera.global_position = _camera.global_position.lerp(driver.eye_position(),smoothstep(0,0.25,prone))
 
-func show_driver_action(id: String) -> void:
+func aimed_service_part() -> Node3D:
+	if not on_foot or passenger_view: return null
+	var eye := _camera.global_position
+	var ray := -_camera.global_basis.z
+	var local := _body.to_local(eye)
+	var part: Node3D
+	var point: Vector3
+	if absf(local.x)<.48 and local.z < -config.hull_size.z*.5:
+		point = _hood.to_global(_hood_edge)
+		if Vector2(eye.x-point.x,eye.z-point.z).length()>.72: return null
+		part = _oil_cap
+	elif absf(local.x)>config.track_m*.5+.14 and absf(local.x)<config.track_m*.5+.81:
+		var wheel := _wheels[(2 if local.x>0 else 0)+(1 if local.z>0 else 0)]
+		point = wheel.to_global(Vector3(signf(local.x)*.14,0,0))
+		if absf(local.z-wheel.position.z)>.4: return null
+		part = wheel
+	else: return null
+	var offset := point-eye
+	var depth := offset.dot(ray)
+	if depth<=0 or depth>1.75 or (offset-ray*depth).length()>.22: return null
+	var space := get_world_3d().direct_space_state
+	if not space.intersect_ray(PhysicsRayQueryParameters3D.create(eye,point,6)).is_empty(): return null
+	return part
+
+func _prepare_gesture(dt: float, feet: Vector3) -> void:
+	if driver.active_action=="sleep_van":
+		if not bed_available():
+			driver.active_action = ""
+		else:
+			driver.sleep_surface = _bed.global_transform.translated_local(Vector3.UP*.09)
+			driver.has_sleep_surface = true
+	var servicing: bool = driver.active_action in ["oil","hood","service"]
+	if not servicing and _hood.rotation.x!=_hood_angle: _hood.rotation.x = _hood_angle
+	if not servicing and driver.active_action!="wheel": return
+	var time: float = minf(driver.action_duration,driver.action_time+minf(dt,.1))
+	if servicing:
+		var phase: float = time/driver.action_duration
+		var opening := smoothstep(.22,.46,phase)*(1.0-smoothstep(.62,.86,phase))
+		_hood.rotation.x = _hood_angle+1.1*opening
+		var lip := _hood.to_global(_hood_edge+Vector3.RIGHT*.17)
+		var panel := _oil_cap.global_position+_shell.global_basis*Vector3(.34,.015,-.10)
+		driver.service_targets[0] = lip.lerp(panel,smoothstep(.32,.68,opening))
+		driver.service_targets[1] = _hood.to_global(_hood_edge+Vector3.LEFT*.17) if driver.active_action=="hood" else _oil_cap.global_position+_shell.global_basis*Vector3(0,.06,-.08)
+		return
+	if driver.service_wheel<0:
+		var nearest := INF
+		for i in _wheels.size():
+			var separation := _wheels[i].global_position.distance_squared_to(to_global(feet))
+			if separation<nearest:
+				nearest = separation
+				driver.service_wheel = i
+	var wheel := _wheels[driver.service_wheel]
+	var normal := wheel.global_basis.x*signf(wheel.position.x)
+	var hub := wheel.global_position+normal*.14
+	var turn := .65*sin(8*time)
+	driver.service_targets[0] = hub+_body.global_basis.y*config.wheel_radius*.84
+	driver.service_targets[1] = hub+normal*.035+driver.global_basis.orthonormalized()*Vector3(-sin(turn),cos(turn),0)*.13
+
+func show_sleep(place: String, target: Node3D) -> void:
+	if not on_foot or place=="chair":
+		show_driver_action("rest" if place=="chair" else "sleep")
+		return
+	if place=="van" and not bed_available(): return
+	_reset_prone()
+	driver.play_action("sleep_"+place)
+	if place in ["bed","tent"] and is_instance_valid(target):
+		var support := target.global_transform.orthonormalized()
+		if place=="bed": support.basis *= Basis(Vector3.UP,PI)
+		driver.sleep_surface = support.translated_local(Vector3.UP*(.07 if place=="bed" else .115))
+		driver.has_sleep_surface = true
+	_update_camera(0,false)
+
+func show_driver_action(id: String, source := "") -> void:
 	driver.play_action(id)
+	if id=="wheel" and source.get_slice("/",1) in ["spare","inflate","patch"]:
+		var wheel := source.get_slice("/",2).to_int()
+		if wheel>=0 and wheel<_wheels.size(): driver.service_wheel = wheel
 	if not on_foot and not cockpit:
 		return_to_exterior = true
 		cockpit = true
@@ -762,6 +1222,7 @@ func walking_save() -> Dictionary:
 		"look_yaw":_look.x,"look_pitch":_look.y,"crouched":_crouching}
 
 func restore_driver(pose: Dictionary) -> void:
+	_reset_prone()
 	if not pose.has("foot_x"): return
 	on_foot = true
 	_walk_pos = Vector3(pose.foot_x,pose.foot_y,pose.foot_z)
@@ -770,7 +1231,17 @@ func restore_driver(pose: Dictionary) -> void:
 	driver.initialized = false
 
 func driver_state() -> Dictionary:
-	return {"walking":on_foot,"position":_walk_pos,"yaw":rotation.y + _look.x,"crouch":_crouching}
+	var state := {"walking":on_foot,"position":_walk_pos,"yaw":rotation.y + _look.x,"crouch":_crouching,
+		"visibility":_trip.inventory.protection("visibility") if on_foot and _trip else 0.0,
+		"gesture":driver.active_action,"gesture_time":driver.action_time,"gesture_serial":driver.action_serial,
+		"look":_look,"pouring":driver.pouring,"held_item":driver.held_item,
+		"frozen":on_foot and _trip and _trip.get_meta("driver_prone",false),
+		"prone":smoothstep(0,1,_prone_progress)}
+	if _pet_model.visible: state.pet_pose = _pet_model.transform
+	if driver.active_action=="wheel": state.service_wheel = driver.service_wheel
+	if driver.active_action in ["sleep_bed","sleep_tent"] and driver.has_sleep_surface:
+		state.sleep_surface = driver.sleep_surface
+	return state
 
 func _make_sound(music: bool) -> AudioStreamWAV:
 	var sample_rate := 16000
@@ -799,36 +1270,73 @@ func _update_sound(enabled: bool, dt: float) -> void:
 	if _engine == null:
 		return
 	var strength: float = environment_sample.get("sound", 0.0)
-	var raining := enabled and strength > 0.001
+	var precipitation: float = environment_sample.get("precipitation",0.0)
+	if precipitation > 0.0:
+		strength *= clampf(1.0-environment_sample.get("snowfall",0.0)/precipitation,0,1)
+	elif environment_sample.get("forecast_weather",environment_sample.get("weather","")) in ["Снег","Метель"]:
+		strength = 0.0
+	var rain := "drizzle" if strength < .4 else "rain" if strength < .81 else "downpour"
+	var raining := enabled and strength > 0.001 and shelter < .99
+	if raining and _rain_player.stream != Bank.sounds[rain]: _rain_player.stream = Bank.loop(rain)
 	if raining != _rain_player.playing:
-		if raining:
-			_rain_player.play()
-		else:
-			_rain_player.stop()
-	_rain_player.volume_db = (-24.0 if on_foot else -32.0) + linear_to_db(maxf(strength,0.001))
-	var engine_on := enabled and not on_foot
+		if raining: _rain_player.play()
+		else: _rain_player.stop()
+	_rain_player.volume_db = (-18.0 if on_foot else -26.0) + linear_to_db(maxf(strength*(1.0-shelter),0.001))
+	var engine_on: bool = enabled and not on_foot and tank_percent>0 and (not road_world or road_world.water_depth(position.x,position.z)<.9)
+	var cue := "engine_in" if cockpit or passenger_view else "engine_out"
+	if engine_on and _engine.stream != Bank.sounds[cue]: _engine.stream = Bank.loop(cue)
 	if engine_on != _engine.playing:
-		if engine_on:
-			_engine.play()
-		else:
-			_engine.stop()
+		if engine_on: _engine.play()
+		else: _engine.stop()
 	_engine.pitch_scale = 0.65 + _engine_revs() / 3500.0
-	_engine.volume_db = -37.0 + absf(speed)*0.28
+	_engine.volume_db = (-34.0 if cockpit else -30.0) + absf(speed)*.22 + 4.0*_engine_load + 3.0*shelter
+	var loaded := engine_on and _engine_load>.015
+	if loaded != _load_sound.playing:
+		if loaded: _load_sound.play()
+		else: _load_sound.stop()
+	_load_sound.pitch_scale = _engine.pitch_scale
+	_load_sound.volume_db = _engine.volume_db + linear_to_db(maxf(.001,_engine_load))
 	if enabled and _radio_on:
-		_beat_elapsed -= dt
-		if _beat_elapsed <= 0.0:
-			_play_radio_beat()
+		var album_id := Catalog.RECORDS.find(_disc)
+		if album_id == -1:
+			var region = preload("res://scripts/world/region_data.gd").profile(int(environment_sample.get("id",0)))
+			album_id = region.albums[posmod(int(environment_sample.get("front_id",0)),region.albums.size())]
+		if _station != album_id:
+			_station = album_id
+			_album = Bank.albums[album_id]
+			_music.bus = "Radio" if _disc.is_empty() else "Music"
+			_track = 0
+			if _album:
+				_radio.stop()
+				_bass.stop()
+				_play_track()
+			else: _music.stop()
+		if _album:
+			_music.stream_paused = false
+			_music.volume_db = -13.0 if not on_foot else -21.0 - minf(_walk_pos.length(),20.0)
+		else:
+			_beat_elapsed -= dt
+			if _beat_elapsed <= 0.0: _play_radio_beat()
 	else:
+		_music.stream_paused = true
 		_radio.stop()
 		_bass.stop()
 	_radio.volume_db = -23.0 if not on_foot else -31.0 - minf(_walk_pos.length(),20.0)
 	_bass.volume_db = _radio.volume_db - 5.0
 
+func _play_track() -> void:
+	_music.stream = _album.tracks[_track]
+	_music.play()
+
+func _next_track() -> void:
+	_track = (_track + 1) % _album.tracks.size()
+	_play_track()
+
 func _play_radio_beat() -> void:
 	# Two sample voices cover all discs. Each disc has a fixed key, tempo and picking pattern.
 	const CHORD_ROOTS := [0, 5, 9, 7]
 	const PICK := [0, 7, 12, 4, 7, 12, 16, 7]
-	var seed_value := _disc.hash()
+	var seed_value := posmod(Stable.of(_disc),4096)
 	var chord: int = CHORD_ROOTS[posmod(floori(_radio_beat / 8.0) + seed_value % 4, 4)]
 	var key_offset := seed_value % 7 - 3
 	var pick: int = PICK[posmod(_radio_beat * (1 if seed_value % 2 == 0 else 3) + seed_value % 8, 8)]
@@ -856,7 +1364,8 @@ func sync_passenger(meters: float, mps: float, lateral: float, look_enabled := t
 
 func sync_passenger_pose(mps: float, look_enabled := true) -> void:
 	var dt := clampf(get_process_delta_time(), 0.0, 0.1)
-	speed = clampf(mps, -REVERSE_SPEED, MAX_SPEED)
+	_sync_payload()
+	speed = clampf(mps, -REVERSE_SPEED, config.top_speed_mps)
 	on_foot = false
 	_active = look_enabled
 	if look_enabled: _pad_look(dt)
@@ -872,14 +1381,16 @@ func _can_step(step: Vector3) -> bool:
 	_collision_query.to = origin + global_basis * (step + step.normalized() * 0.25)
 	return get_world_3d().direct_space_state.intersect_ray(_collision_query).is_empty()
 
+func _current_gear() -> int:
+	return clampi(floori(absf(speed) / 7.0),0,config.gear_ratios.size()-1)
+
 func _engine_revs() -> float:
-	var velocity := absf(speed)
-	var gear := clampi(floori(velocity / 7.0), 0, 4)
-	return minf(6000.0, 900.0 + velocity * [440.0, 254.0, 175.0, 137.0, 115.0][gear])
+	var rpm := absf(speed)*60.0/(TAU*config.wheel_radius)
+	return minf(6000.0,900.0+rpm*config.gear_ratios[_current_gear()]*config.final_drive)
 
 func _dial_text(gauge: Node3D, at: Vector3, value: String, pixel: float) -> void:
 	var label := Label3D.new()
-	label.text = value
+	label.text = tr(value)
 	label.pixel_size = pixel
 	label.font_size = 34
 	label.outline_size = 0
@@ -901,7 +1412,7 @@ func _instrument(at: Vector3, radius: float, caption: String) -> Node3D:
 		var mark := _part(gauge, Vector3(-sin(angle)*radius*0.77,cos(angle)*radius*0.77,0.021),
 			Vector3(radius*0.055,radius*0.18,0.003),ivory)
 		mark.rotation.z = angle
-	var marks := ["0","30","60","90","120"] if caption == "km/h" else ["0","","3","","6"]
+	var marks := ["0","30","60","90","120"] if caption == "км/ч" else ["0","","3","","6"]
 	if caption == "гПа":
 		marks = ["995","","1015","","1035"]
 	if caption == "БАК":
@@ -921,11 +1432,10 @@ func _build_driving_controls() -> void:
 	var vinyl := _material("#3a4039")
 	var wood := _material("#865539")
 	var trim := _material("#c9c4a8")
-	var fabric := _material("#937653")
 	_part(_body,Vector3(0,1.11,-0.83),Vector3(1.72,0.27,0.39),vinyl)
 	_part(_body,Vector3(0,1.14,-0.625),Vector3(1.67,0.15,0.021),wood)
-	_speed_needle = _instrument(Vector3(-0.43,1.227,-0.601),0.107,"km/h")
-	_rev_needle = _instrument(Vector3(-0.62,1.20,-0.604),0.071,"rpm")
+	_speed_needle = _instrument(Vector3(-0.43,1.227,-0.601),0.107,"км/ч")
+	_rev_needle = _instrument(Vector3(-0.62,1.20,-0.604),0.071,"об/мин")
 	_fuel_needle = _instrument(Vector3(-0.26,1.20,-0.604),0.058,"БАК")
 	_part(_body,Vector3(-0.44,1.12,-0.54),Vector3(0.066,0.075,0.17),vinyl)
 	_pressure_needle = _instrument(Vector3(-0.09,1.21,-0.596),0.075,"гПа")
@@ -935,7 +1445,7 @@ func _build_driving_controls() -> void:
 	_pressure_label.font_size = 34
 	_pressure_label.modulate = Color("#eee5c8")
 	_body.add_child(_steering_wheel)
-	_steering_wheel.position = Vector3(-0.44,1.19,-0.465)
+	_steering_wheel.position = config.steering_wheel
 	_steering_wheel.rotation.x = -0.31
 	var rim := TorusMesh.new()
 	rim.inner_radius = 0.154
@@ -947,10 +1457,11 @@ func _build_driving_controls() -> void:
 		var spoke := _part(_steering_wheel,Vector3(-sin(angle)*0.085,cos(angle)*0.085,0),Vector3(0.023,0.16,0.021),trim)
 		spoke.rotation.z = angle
 	_part(_steering_wheel,Vector3.ZERO,Vector3(0.095,0.052,0.04),wood)
-	_part(_body,Vector3(0.04,1.125,-0.607),Vector3(0.27,0.1,0.025),vinyl)
-	_part(_body,Vector3(0.04,1.138,-0.591),Vector3(0.16,0.026,0.008),_material("#a7af86"))
-	for x in [-0.069,0.147]:
-		var knob := _part(_body,Vector3(x,1.125,-0.58),Vector3(0.017,0.028,0.017),trim,_wheel_mesh)
+	_body.add_child(_player)
+	_part(_player,Vector3.ZERO,Vector3(0.27,0.1,0.025),vinyl)
+	_part(_player,Vector3(0,.013,.016),Vector3(0.16,0.026,0.008),_material("#a7af86"))
+	for x in [-.109,.107]:
+		var knob := _part(_player,Vector3(x,0,.027),Vector3(0.017,0.028,0.017),trim,_wheel_mesh)
 		knob.rotation.x = PI/2
 	for x in [0.29,0.65]:
 		for i in 4:
@@ -958,23 +1469,16 @@ func _build_driving_controls() -> void:
 	_part(_body,Vector3(0.46,1.035,-0.619),Vector3(0.51,0.1,0.019),wood)
 	_part(_body,Vector3(0.46,1.056,-0.602),Vector3(0.079,0.014,0.018),trim)
 	_part(_body,Vector3(0,0.805,-0.12),Vector3(0.23,0.2,0.78),vinyl)
-	_part(_body,Vector3(0,0.98,-0.32),Vector3(0.022,0.21,0.022),trim).rotation.x = -0.18
-	_part(_body,Vector3(0,1.09,-0.34),Vector3(0.067,0.06,0.065),wood)
+	_body.add_child(_gear_lever)
+	_part(_gear_lever,Vector3(0,-.11,.02),Vector3(0.022,0.21,0.022),trim).rotation.x = -0.18
+	_part(_gear_lever,Vector3.ZERO,Vector3(0.067,0.06,0.065),wood)
 	for x in [-0.59,-0.43,-0.31]:
 		_part(_body,Vector3(x,0.78,-0.78),Vector3(0.068,0.1,0.027),vinyl).rotation.x = -0.39
 	for side in [-1,1]:
-		var x := float(side)*0.44
-		_part(_body,Vector3(x,0.86,0.12),Vector3(0.66,0.22,0.62),fabric)
-		_part(_body,Vector3(x,1.12,0.40),Vector3(0.65,0.53,0.13),fabric).rotation.x = 0.10
-		_part(_body,Vector3(x,1.48,0.44),Vector3(0.34,0.19,0.14),fabric)
-		for pleat in range(-2,3):
-			_part(_body,Vector3(x + pleat*0.10,1.13,0.325),Vector3(0.012,0.43,0.009),wood).rotation.x = 0.10
 		for door_z in [-0.36,0.89]:
 			_part(_body,Vector3(side*0.87,0.96,door_z),Vector3(0.06,0.35,1.09),wood)
 			_part(_body,Vector3(side*0.80,0.97,door_z),Vector3(0.10,0.065,0.40),vinyl)
 			_part(_body,Vector3(side*0.82,1.072,door_z-0.18),Vector3(0.03,0.031,0.13),trim)
-	_part(_body,Vector3(0,0.88,1.04),Vector3(1.55,0.22,0.56),fabric)
-	_part(_body,Vector3(0,1.13,1.35),Vector3(1.55,0.48,0.15),fabric)
 	_part(_body,Vector3(0,1.71,-0.79),Vector3(0.035,0.11,0.034),vinyl)
 	_part(_body,Vector3(0,1.66,-0.78),Vector3(0.28,0.085,0.036),vinyl)
 	_part(_body,Vector3(0,1.66,-0.757),Vector3(0.25,0.065,0.012),_material("#8eaaa8"))
@@ -1024,11 +1528,24 @@ func _position_pet() -> void:
 			_pet_model.position.y = _walk_pos.y
 			_pet_model.rotation.y = _look.x
 		else:
-			_pet_model.position = Vector3(0.43,0.94,-0.04)
+			_pet_model.position = Vector3(0,0.96,.93) if passengers.riders.has(0) else Vector3(0.43,0.94,-0.04)
 			_pet_model.rotation.y = 0.26
+		if _trip and road_world: preload("res://scripts/world/road_life.gd").pose_pet(self,_trip)
 
 func sync_appearance(paint_index: int, dirt: float, pet: String, music: String, hour: float, interior_level: int = 0, weather: String = "Ясно", fuel_percent: float = 78.0) -> void:
 	tank_percent = fuel_percent
+	var level := clampf(dirt/100.0,0,1)
+	var mud := minf(_trip.mud/100.0,level) if _trip else 0.0
+	_dirt.set_shader_parameter("buildup",level)
+	_dirt.set_shader_parameter("mud",mud)
+	_splashes.set_shader_parameter("buildup",level)
+	_splashes.set_shader_parameter("mud",mud)
+	if _dirt_level != level:
+		_dirt_level = level
+		_sync_glass(not on_foot and cockpit)
+	for beam in _lights: beam.light_energy = lerpf(1.35,1.12,level)
+	for panel in _custom_panels:
+		panel.material_override.albedo_color = _custom_panels[panel].lerp(Color("#897860"), level*.28)
 	var paint: Color = PAINT_COLORS[posmod(paint_index, PAINT_COLORS.size())]
 	set_paint(paint.lerp(Color("#897860"), clampf(dirt / 100.0,0.0,1.0)*0.77))
 	if _pet_kind != pet:
@@ -1043,10 +1560,14 @@ func sync_appearance(paint_index: int, dirt: float, pet: String, music: String, 
 
 	if _disc != music:
 		_disc = music
+		_station = -1
+		_track = 0
 		set_radio(not music.is_empty())
 		_radio_beat = 0
 		_beat_elapsed = 0.0
-	night_lights(hour < 6.0 or hour >= 19.0 or weather == "Туман")
+	var day := float(_trip.game_day()) if _trip else 0.0
+	var summer := .5+.5*cos(TAU*(day+hour/24.0)/48.0)
+	night_lights(hour < lerpf(8.5,4.5,summer) or hour >= lerpf(16.0,21.0,summer) or weather == "Туман")
 
 func _make_rain() -> AudioStreamWAV:
 	var rng := RandomNumberGenerator.new()

@@ -1,0 +1,9 @@
+[gd_resource type="Theme" format=3]
+
+[resource]
+default_font_size = 16
+Label/colors/font_color = Color(0.95, 0.92, 0.84, 1)
+Button/colors/font_color = Color(0.95, 0.92, 0.84, 1)
+Button/colors/font_hover_color = Color(0.96, 0.77, 0.47, 1)
+Button/constants/h_separation = 8
+VBoxContainer/constants/separation = 6

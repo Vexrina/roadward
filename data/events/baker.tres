@@ -1,0 +1,20 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/road_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"baker"
+title = "Пекарь в пути"
+prop = "basket"
+scene_kind = "barter"
+regions = PackedInt32Array(0, 2, 6, 7, 9)
+hours = Vector2(0,24)
+weather = PackedStringArray()
+setup = "В плетёной корзине ещё тёплый хлеб. Пекарь просит наполнить флягу."
+action = "Обменять воду"
+cost = "water"
+reward = "food"
+outcome = "В рюкзаке пахнет свежим хлебом."
+minutes = 15
+once = true

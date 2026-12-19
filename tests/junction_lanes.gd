@@ -92,30 +92,32 @@ func run() -> void:
 		print("  absent and restreamed deltas ",max_cold," / ",max_reload)
 		verify(max_reload<0.001 and max_cold<0.001,"Deterministic unloaded and loaded contacts at "+junction)
 	# The regional asphalt/gravel transition lies on a normal trunk span.
-	var transition: Curve3D = graph.curves["trunk/6"]
+	var transition: Curve3D = graph.curves["trunk/5"]
 	var blends := 0
-	for d in range(188,260,2):
+	for d in range(0,int(transition.get_baked_length())-1,2):
 		var p := transition.sample_baked(d)
 		var right := p.direction_to(transition.sample_baked(d+1)).cross(Vector3.UP)
+		var asphalt: float = world.road_cover_at(Vector2(p.x,p.z),"trunk/5").get("asphalt",0.0)
+		if asphalt<=.01 or asphalt>=.99: continue
+		blends += 1
 		world.update_world(-p.z,0,12,p.x)
-		var asphalt: float = world.road_cover_at(Vector2(p.x,p.z),"trunk/6").get("asphalt",0.0)
-		if asphalt>.01 and asphalt<.99: blends+=1
 		for ratio: float in [-0.98,0,0.98]:
-			var q: Vector3 = p+right*ratio*world._road_width("trunk/6")*.5
+			var q: Vector3 = p+right*ratio*world._road_width("trunk/5")*.5
 			var contact: Dictionary = world.surface_at(q.x,q.z)
-			verify(contact.on_road and contact.edge_id=="trunk/6","Regional cover preserves road width")
+			verify(contact.on_road and contact.edge_id=="trunk/5","Regional cover preserves road width")
 	verify(blends>5,"Crossed regional surface blend")
 	print("regional cover: ",blends," mixed arc samples")
-	# These two roads pass 24.8 m apart without sharing a graph node.
+	# These two roads pass 24.6 m apart without sharing a graph node.
 	graph.ensure_edge("road/29")
 	var ridge: Curve3D = graph.curves["road/29"]
 	var loop: Curve3D = graph.curves["loop/26"]
-	var p := ridge.sample_baked(490)
+	var p := ridge.sample_baked(462)
 	var q := loop.get_closest_point(p)
 	var median := p.lerp(q,.5)
 	world.update_world(-median.z,0,12,median.x)
+	verify(p.distance_to(q)>24 and p.distance_to(q)<25,"Parallel verge test spacing")
 	verify(not world.surface_at(median.x,median.z).on_road,"Separate unrelated road verges")
-	print("road/29 at 490m and loop/26: gap between axes ",p.distance_to(q)," m")
+	print("road/29 at 462m and loop/26: gap between axes ",p.distance_to(q)," m")
 	csv.close()
 	world.free()
 	quit(1 if failed else 0)
