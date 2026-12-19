@@ -2,13 +2,13 @@
 
 Трёхмерная игра о поездке к Северному Фонарю. Запустите `dist/Roadward.exe` или откройте `project.godot` в Godot 4.7.2 .NET и нажмите F6 в главной сцене либо F5 из проекта.
 
-[Скачать 0.6.0 Alpha для Windows x64](https://github.com/Vexrina/roadward/releases/tag/v0.6.0-alpha) · [Стабильная версия](https://github.com/Vexrina/roadward/releases/latest) · [Совместная поездка](docs/Мультиплеер.md)
+[Скачать 0.6.0 для Windows x64](https://github.com/Vexrina/roadward/releases/tag/v0.6.0) · [Стабильная версия](https://github.com/Vexrina/roadward/releases/latest) · [Совместная поездка](docs/Мультиплеер.md)
 
 [Первые 1 250 метров](docs/roadward_history_ru.md) — история Roadward от пяти перегонов в 0.1.0 до поездки из Привала в 0.6.0.
 
-## Версия 0.6.0 Alpha
+## Версия 0.6.0
 
-Распакуйте ZIP целиком в отдельную папку и запустите `Roadward.exe`. Если продолжаете старую поездку, заранее сделайте копию сохранений. В альфе возможны короткие зависания. Для теста коопа через Steam используется AppID 480, поэтому в профиле появится **Spacewar**.
+Распакуйте ZIP целиком в отдельную папку и запустите `Roadward.exe`. Если продолжаете старую поездку, заранее сделайте копию сохранений. Возможны короткие зависания. Для теста коопа через Steam используется AppID 480, поэтому в профиле появится **Spacewar**.
 
 [Состояние и проверки](docs/acceptance_06_ru.md) · [Предметы и готовка](docs/items_06_ru.md) · [Жители и истории](docs/regions_people_06_ru.md) · [Транспорт и свет](docs/vehicle_06_ru.md) · [Анимации](docs/animation_06_ru.md) · [Стриминг](docs/stream_06_ru.md)
 
