@@ -1,0 +1,65 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="Wood"]
+albedo_color = Color(0.58, 0.35, 0.19, 1)
+
+[sub_resource type="StandardMaterial3D" id="Steel"]
+albedo_color = Color(0.12, 0.22, 0.21, 1)
+metallic = 0.42
+
+[sub_resource type="StandardMaterial3D" id="Copper"]
+albedo_color = Color(0.91, 0.52, 0.17, 1)
+metallic = 0.28
+
+[sub_resource type="CylinderMesh" id="Handle"]
+material = SubResource("Wood")
+top_radius = 0.018
+bottom_radius = 0.022
+height = 0.23
+radial_segments = 12
+rings = 1
+
+[sub_resource type="CylinderMesh" id="Pole"]
+material = SubResource("Steel")
+top_radius = 0.004
+bottom_radius = 0.013
+height = 0.54
+radial_segments = 10
+rings = 1
+
+[sub_resource type="CylinderMesh" id="Reel"]
+material = SubResource("Copper")
+top_radius = 0.05
+bottom_radius = 0.05
+height = 0.04
+radial_segments = 16
+rings = 1
+
+[sub_resource type="CylinderMesh" id="Core"]
+material = SubResource("Steel")
+top_radius = 0.033
+bottom_radius = 0.033
+height = 0.053
+radial_segments = 16
+rings = 1
+
+[node name="FoldingRod" type="Node3D"]
+
+[node name="Cork" type="MeshInstance3D" parent="."]
+rotation = Vector3(-1.04, 0, 0)
+mesh = SubResource("Handle")
+
+[node name="Pole" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.192, -0.328)
+rotation = Vector3(-1.04, 0, 0)
+mesh = SubResource("Pole")
+
+[node name="Spool" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.02, -0.08)
+rotation = Vector3(0, 0, 1.5708)
+mesh = SubResource("Reel")
+
+[node name="Hub" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.02, -0.08)
+rotation = Vector3(0, 0, 1.5708)
+mesh = SubResource("Core")

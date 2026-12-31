@@ -9,6 +9,8 @@ const Road := preload("res://scripts/world/world.gd")
 const Climate := preload("res://scripts/world/environment_state.gd")
 const SleepProfiles := preload("res://scripts/journey/sleep_profiles.gd")
 const PrivalAct := preload("res://scripts/prival/prival_act.gd")
+const North := preload("res://scripts/story/northern_route.gd")
+const NorthPanel := preload("res://scripts/story/north_panel.gd")
 const STOP := 2500.0
 const NEAR := 26.0
 const OIL_RATE := 0.00028
@@ -60,7 +62,8 @@ var vehicle_id := "wagon":
 		if not ResourceLoader.exists(path): return
 		vehicle_id = value
 		vehicle_config = load(path)
-var appearance := {"body":0,"face":0,"skin":0,"hair":0}
+const Appearance := preload("res://scripts/driver/appearance.gd")
+var appearance := Appearance.defaults()
 var tire_pressure: float:
 	get: return wheel_pressure.min()
 	set(value): wheel_pressure.fill(value)
@@ -117,6 +120,8 @@ func local_conditions() -> Dictionary:
 	return _conditions
 var stop_visits: Dictionary = {}
 var legacy_stations := {}
+# Preserve the original roadside layout of pre-0.7 saves.
+var compact_posts := false
 var signed_stop_id := ""
 var odometer := 0.0
 var route_seed := 107
@@ -193,6 +198,9 @@ var elapsed := 0.0
 var pet := ""
 var pet_energy := 0.0
 var music := ""
+var vehicle_state := {}
+var route_task := {}
+var playback_seconds := 0.0
 var records: Array = []
 var badges: Array = []
 # Each explored stop occupies a single entry; scenery never enters a save.
@@ -202,7 +210,7 @@ var chapter := 0
 var destination := -1
 var arrived := false
 var route_choices: Dictionary = {}
-var save_version := 3
+var save_version := 4
 const SaveJob := preload("res://scripts/journey/save_job.gd")
 var _pending_save: SaveJob
 var _recovered_path := ""
@@ -221,6 +229,7 @@ var satiety := 80.0
 var restedness := 85.0
 var good_sleep_until := 0.0
 var prival_act: Dictionary = {}
+var north: Dictionary = {}
 var _sleep_serial := 0
 var _sleep_offer: Dictionary = {}
 
@@ -383,8 +392,12 @@ func new_game(is_endless: bool) -> void:
 	finish_save()
 	var fresh: RefCounted = get_script().new()
 	inventory = fresh.inventory
+	vehicle_state = {}
+	route_task = {}
+	playback_seconds = 0.0
 	roadside_state = {}
 	legacy_stations = {}
+	compact_posts = true
 	vehicle_id = fresh.vehicle_id
 	appearance = fresh.appearance
 	tire_pressure = vehicle_config.tire_pressure_bar
@@ -395,8 +408,9 @@ func new_game(is_endless: bool) -> void:
 	drive_speed = 0.0
 	for field in SAVE_FIELDS + NEW_FIELDS + ACTIVITY_FIELDS + ROUTE_FIELDS + FIELD_FIELDS:
 		if field not in Inventory.STOCK and field != "found_items": set(field, fresh.get(field))
-	for field in ["satiety","restedness","good_sleep_until","prival_act"]:
+	for field in ["satiety","restedness","good_sleep_until","prival_act","north"]:
 		set(field, fresh.get(field))
+	walking_station = -2
 	sleep_cancel()
 	current_stop_id = ""
 	observer_xz = Vector2.INF
@@ -493,7 +507,7 @@ func apply_field_snapshot(value: Dictionary) -> bool:
 		if not candidate.restore(value.inventory): return false
 		vehicle_id = value.vehicle_id
 		inventory = candidate
-		appearance = value.appearance.duplicate()
+		appearance = Appearance.normalize(value.appearance)
 		roadside_state = value.get("roadside_state",{}).duplicate(true)
 	for field in FIELD_FIELDS:
 		set(field, value[field])
@@ -685,10 +699,8 @@ func actions() -> Dictionary:
 		_add_stop_activities(result,kind)
 		if not discoveries.has(_stop_key()):
 			result.explore = tr("Осмотреть стоянку")
-		if not endless and not arrived and (prival_act.is_empty() or prival_act.cargo):
-			if chapter == PEOPLE.size():
-				result.arrive = tr("Передать письмо в Северный Фонарь")
-			elif destination < 0:
+		if not endless and not arrived and chapter < PEOPLE.size() and (north.is_empty() or north.phase=="waybill") and (prival_act.is_empty() or prival_act.cargo):
+			if destination < 0:
 				result.talk = tr("Поговорить · %s") % tr(PEOPLE[chapter])
 			elif PrivalAct.waybill_pending(self):
 				if stop_number() == 1: result.deliver = tr("Показать сопроводительный лист")
@@ -845,12 +857,13 @@ func act(action: String) -> String:
 			reputation += 1
 			chapter += 1
 			destination = -1
-			if waybill: return tr("Дежурный поставил штамп на сопроводительном листе Веры. Ящик остаётся у тебя. В путевой кассе выдали 6 монет и жетон.")
+			if waybill or prival_act.get("cargo",false):
+				North.begin(self,"prival" if prival_act.get("cargo",false) else "convoy")
+				return tr("Дежурный поставил штамп на сопроводительном листе Веры. Ящик остаётся у тебя. В путевой кассе выдали 6 монет и жетон. На стоянке №2 у фонаря ждёт Зоя.")
+			if chapter==PEOPLE.size():
+				North.begin(self,"letters")
+				return tr("Пять писем вложены в последний ящик дяди. Нина запечатала его и нарисовала на карте первый фонарь. На стоянке №2 тебя ждёт Зоя.")
 			return tr("В дневнике — %s. За помощь тебе дали 6 монет и жетон.") % tr(MEMORIES[chapter - 1])
-		"arrive":
-			arrived = true
-			endless = true
-			return tr("Северный Фонарь отвечает: «Мы тоже помним». Письмо доставлено. Впереди свободная дорога.")
 		"photo":
 			photos[_stop_key()] = true
 			return tr("В альбом добавлена отметка стоянки №%d.") % stop_number()
@@ -993,11 +1006,15 @@ func journal_text() -> String:
 		objective = tr("%s · стоянка №%d и дальше\n%s") % [tr(PEOPLE[chapter]), destination, tr(REQUESTS[chapter])]
 	elif not endless and chapter < PEOPLE.size():
 		objective += tr("\nНайти собеседника на стоянке: %s.") % tr(PEOPLE[chapter])
-	if not prival_act.is_empty():
+	if not north.is_empty():
+		objective = North.journal(self)
+	elif not prival_act.is_empty():
 		var entry := PrivalAct.journal(self)
 		objective = entry + "\n\n" + objective if prival_act.cargo and not PrivalAct.waybill_pending(self) else entry
 	if parcel_destination >= 0:
 		objective += tr("\nПосылка: передать на стоянке №%d или дальше.") % parcel_destination
+	var assignment := Road.RoadTasks.journal(self)
+	if not assignment.is_empty(): objective += "\n\n" + assignment
 	var roadside := event_hint()
 	if camp_stories.has(active_camp_id):
 		objective += tr("\nНина, лагерь у развилки · ") + camp_dialogue()
@@ -1023,7 +1040,7 @@ func _collection_size(category: String) -> int:
 	match category:
 		"records": return records.size()
 		"badges": return badges.size()
-		"memories": return chapter
+		"memories": return chapter + north.get("pages",[]).size()
 		"photos": return photos.size()
 	return 0
 
@@ -1041,8 +1058,13 @@ func collection_text(category: String, page: int = 0) -> String:
 		match category:
 			"records": lines.append("♫  %s" % tr(records[i]))
 			"badges": lines.append("◇  %s" % tr(badges[i]))
-			"memories": lines.append("%s — %s" % [tr(PEOPLE[i]), tr(MEMORIES[i])])
+			"memories":
+				if i<chapter: lines.append("%s — %s" % [tr(PEOPLE[i]), tr(MEMORIES[i])])
+				else: lines.append(North.memory(north,i-chapter))
 			"photos":
+				if ":" in str(locations[i]):
+					lines.append(Road.RoadTasks.photo_name(str(locations[i])))
+					continue
 				var place := str(locations[i]).split("/")
 				if place.size() == 2:
 					lines.append(tr("Стоянка №%s · %.2f км · дорога %d") % [place[1], place[1].to_int() * STOP / 1000.0, place[0].to_int() + 1])
@@ -1059,10 +1081,12 @@ func finish_save(wait := true) -> bool:
 
 func save_game(path: String = PERSIST_PATH, background := false) -> bool:
 	finish_save()
-	var state := {"field_kit":field_snapshot(false),"needs":needs_snapshot(),"prival_act":prival_act,
+	var state := {"field_kit":field_snapshot(false),"needs":needs_snapshot(),"prival_act":prival_act,"north":north,
+		"vehicle_state":vehicle_state,"route_task":route_task,"playback_seconds":playback_seconds,
 		"vehicle_id":vehicle_id,"appearance":appearance,"tire_pressure":tire_pressure,
 		"wheel_condition":wheel_condition,"wheel_pressure":wheel_pressure,"mud":mud,
-		"roadside_state":roadside_state,"inventory":inventory.snapshot(true),"legacy_stations":legacy_stations}
+		"roadside_state":roadside_state,"inventory":inventory.snapshot(true),"legacy_stations":legacy_stations,
+		"compact_posts":compact_posts}
 	for field in SAVE_FIELDS + NEW_FIELDS + ACTIVITY_FIELDS + ROUTE_FIELDS:
 		if field not in Inventory.STOCK and field != "found_items": state[field] = get(field)
 	var job := SaveJob.new(path,_recovered_path == path)
@@ -1086,8 +1110,7 @@ func load_game(path: String = PERSIST_PATH) -> bool:
 			_recovered_path = path if candidate != path else ""
 			inventory = loaded
 			vehicle_id = data.get("vehicle_id","wagon")
-			appearance = data.get("appearance",{"body":0,"face":0,"skin":0,"hair":0})
-			for key in appearance: appearance[key] = int(appearance[key])
+			appearance = Appearance.normalize(data.get("appearance"))
 			tire_pressure = data.get("tire_pressure",vehicle_config.tire_pressure_bar)
 			wheel_load.fill(1.0)
 			loose_surface = 0.0
@@ -1124,6 +1147,9 @@ func load_game(path: String = PERSIST_PATH) -> bool:
 			car_heading = float(data.get("car_heading", 0.0))
 			camp_stories = data.get("camp_stories", {})
 			route_pose = data.get("route_pose", {})
+			vehicle_state = data.get("vehicle_state",{})
+			route_task = data.get("route_task",{})
+			playback_seconds = data.get("playback_seconds",0.0)
 			stop_visits = data.get("stop_visits", {})
 			signed_stop_id = data.get("signed_stop_id", "")
 			odometer = data.get("odometer", data.distance)
@@ -1134,8 +1160,9 @@ func load_game(path: String = PERSIST_PATH) -> bool:
 				if not route_pose.is_empty():
 					route_pose.arc_m *= Road.RouteGraph.LAYOUT_SCALE
 
+			compact_posts = data.get("compact_posts",false)
 			legacy_stations = data.legacy_stations if data.has("legacy_stations") else StopMemory.legacy_stations(self)
-			save_version = 3
+			save_version = 4
 			current_stop_id = ""
 			hydration = data.get("hydration", 100.0)
 			var saved_needs: Dictionary = data.get("needs", {})
@@ -1144,6 +1171,7 @@ func load_game(path: String = PERSIST_PATH) -> bool:
 			restedness = saved_needs.get("restedness", energy)
 			good_sleep_until = saved_needs.get("good_sleep_until", 0.0)
 			prival_act = data.get("prival_act", {})
+			north = North.restore(data.north) if data.save_version>=4 else {}
 			sleep_cancel()
 			if data.has("field_kit"):
 				apply_field_snapshot(data.field_kit)
@@ -1162,17 +1190,15 @@ func load_game(path: String = PERSIST_PATH) -> bool:
 						"lookout": record_explored_edge("shelter/" + id.get_slice(":",2))
 						"event": record_explored_edge(id.get_slice(":",3))
 						"camp": record_explored_edge("camp")
+			if data.save_version<4: North.migrate(self)
 			return true
 	return false
 
 func _valid_appearance(value: Variant) -> bool:
-	if not value is Dictionary or value.size() != 4: return false
-	for field in ["body","face","skin","hair"]:
-		if not Inventory.Stack.number(value.get(field),0,7 if field == "face" else 5,true): return false
-	return true
+	return Appearance.valid(value)
 
 func _valid_save(data: Variant, candidate: Inventory = Inventory.new()) -> bool:
-	if not data is Dictionary or not Inventory.Stack.number(data.get("save_version"),1,3,true): return false
+	if not data is Dictionary or not Inventory.Stack.number(data.get("save_version"),1,4,true): return false
 	if not VehicleModel.available().has(data.get("vehicle_id","wagon")): return false
 	if not Inventory.Stack.number(data.get("tire_pressure",2.2),0,5): return false
 	if data.has("wheel_condition") or data.has("wheel_pressure"):
@@ -1181,9 +1207,19 @@ func _valid_save(data: Variant, candidate: Inventory = Inventory.new()) -> bool:
 			for value in data[key]:
 				if not Inventory.Stack.number(value,0,100 if key=="wheel_condition" else 5): return false
 	if not RoadLife.valid_state(data.get("roadside_state",{})): return false
+	if not Road.RoadTasks.valid(data.get("route_task",{})): return false
+	if not Inventory.Stack.number(data.get("playback_seconds",0),0,86400): return false
+	var vehicle = data.get("vehicle_state",{})
+	if not vehicle is Dictionary: return false
+	if not vehicle.is_empty():
+		if not preload("res://scripts/vehicle/vehicle_state.gd").new().apply(vehicle): return false
+		var song: Dictionary = vehicle.music
+		if not song.media_id.is_empty() and not song.media_id in RECORDS: return false
+		if not Inventory.Stack.number(song.track,0,4,true): return false
+	if not data.get("compact_posts",false) is bool: return false
 	if not StopMemory.valid_legacy_stations(data.get("legacy_stations",{})): return false
 	if data.has("appearance") and not _valid_appearance(data.appearance): return false
-	if data.save_version == 3:
+	if data.save_version >= 3:
 		var config := load("res://scripts/vehicle/%s.tres" % data.get("vehicle_id","wagon"))
 		candidate.configure(config)
 		if not data.get("badges") is Array: return false
@@ -1230,6 +1266,7 @@ func _valid_save(data: Variant, candidate: Inventory = Inventory.new()) -> bool:
 		return false
 	if data.destination < -1 or (data.destination >= 0 and data.chapter == PEOPLE.size()):
 		return false
+	if data.save_version>=4 and not North.valid(data.get("north"),data,PEOPLE.size()): return false
 	if data.records.size() > RECORDS.size() or data.badges.size() > BADGES.size(): return false
 	for disc in data.records:
 		if disc not in RECORDS or data.records.count(disc) > 1: return false

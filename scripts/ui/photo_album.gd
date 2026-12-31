@@ -3,7 +3,7 @@
 const DIRECTORY := "user://album"
 
 static func photo_path(key:String) -> String:
-	return DIRECTORY.path_join(key.replace("/", "-") + ".jpg")
+	return DIRECTORY.path_join(key.replace("/", "-").validate_filename() + ".jpg")
 
 static func capture(view:Viewport, overlay:CanvasLayer, key:String) -> bool:
 	if DisplayServer.get_name() == "headless": return false

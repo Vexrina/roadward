@@ -74,7 +74,8 @@ func _transfer(ctx: Dictionary, offered: Dictionary, seconds: float, finished: b
 		if action.id != offered.id or not action.has("transfer"): continue
 		var amount: float = action.transfer.call(seconds)
 		if amount > 0: _pouring = true
-		if finished or amount < seconds: cancel()
+		# Network confirmation can lag the local progress arc by a few ticks.
+		if (finished and not action.get("wait_for_host",false)) or amount < seconds: cancel()
 		return
 	cancel()
 

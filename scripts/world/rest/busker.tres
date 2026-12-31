@@ -1,0 +1,15 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/rest_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+title = "Уличный музыкант"
+hint = "диск"
+action = "Послушать музыканта и взять диск"
+reply = "Это моя дорожная запись. Поставь её в машине."
+item = "disc"
+regions = PackedInt32Array(0, 2, 3, 6, 7, 9)
+opens = 9
+closes = 22
+rain_limit = 0.32

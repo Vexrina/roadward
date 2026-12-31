@@ -22,12 +22,21 @@ func _ready() -> void:
 		group.hide()
 		add_child(group)
 
+static func collection(trip) -> Dictionary:
+	var media := {}
+	for id: String in Memory.available(trip):
+		if Catalog.is_media(id): media[id] = true
+	for stack in trip.inventory.stacks:
+		if stack.place in ["shelf","cabin","cabinet"] and Catalog.is_media(stack.id):
+			media[stack.id] = true
+	return media
+
 func sync(trip) -> void:
 	if _formats.is_empty(): return
-	var signature := hash([trip.records, trip.found_items,trip.music])
+	var signature := hash([trip.records, trip.inventory.revision,trip.music])
 	if signature == _signature: return
 	_signature = signature
-	var held := Memory.available(trip)
+	var held := collection(trip)
 	for id: String in _mounted.keys():
 		if not held.has(id):
 			_mounted[id].free()
@@ -53,7 +62,7 @@ func sync(trip) -> void:
 		var case: Node3D = _mounted[id]
 		case.scale = Vector3(.43,.15,.43)
 		case.rotation = Vector3(.24,0,-PI*.5)
-		case.position = Vector3((-.198 if format == "disc" else .018)+slot*.0076,.061 if current else .033,.05 if current else 0)
+		case.position = Vector3((-.198 if format == "disc" else .018)+slot*.0072,.061 if current else .033,.05 if current else 0)
 		count[format] += 1
 	for format: String in count:
 		_formats[format].visible = count[format] > 0

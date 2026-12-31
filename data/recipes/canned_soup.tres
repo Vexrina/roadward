@@ -9,3 +9,5 @@ utensil = "pot"
 chop = true
 minutes = 12
 serve_in_thermos = false
+steps = PackedStringArray("place", "chop", "pour", "load", "heat", "stir", "wait", "serve")
+step_data = {"chop":{"label":"Нарезать картофель"},"pour":{"label":"Влить воду в кастрюлю"},"load":{"label":"Добавить картофель и консервы"},"stir":{"seconds":6.0}}

@@ -42,7 +42,7 @@ func scenario() -> void:
 	for id in ["wagon","van"]:
 		game.show_page("player")
 		await process_frame
-		if not _check_preview(game.body.find_child("Driver",true,false)): return
+		if not _check_preview(game.player_editor.preview.actor): return
 		game.settings.set_value("player","vehicle_id",id)
 		game.start_trip(false)
 		if not _single_driver(): return

@@ -1,0 +1,12 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/rest_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+title = "Бурелом"
+hint = "нужен инструмент"
+action = "Разобрать завал инструментом"
+reply = "Ствол сдвинулся с места. Под ветками нашлась цепь."
+item = "chain"
+regions = PackedInt32Array(1, 2, 4, 5)

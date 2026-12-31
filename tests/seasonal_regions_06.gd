@@ -79,10 +79,12 @@ func _plants(world) -> void:
 	var count := 0
 	for part in chunk.get_children():
 		if not part is MultiMeshInstance3D: continue
-		var vegetation: bool = part.material_override == world.plant_material
+		var vegetation: bool = part.material_override in [world.plant_material,world.rooted_material]
 		check(part.multimesh.use_custom_data==vegetation,"Pool preserves only plant data")
 		if vegetation: count += part.multimesh.instance_count
-	check(count>0 and count==plants[1].size()+plants[2].size(),"Seasonal MultiMesh instances")
+	var total := 0
+	for group: Array in plants: total += group.size()
+	check(count>0 and count==total,"Seasonal MultiMesh instances")
 	check(world.plant_material.get_shader_parameter("daylight")>.9,"Summer daylight")
 	var previous: Vector4 = world.plant_material.get_shader_parameter("seasons")
 	world.update_world(0,0,0,0,24)

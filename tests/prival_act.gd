@@ -36,7 +36,36 @@ func step(target: String, action: String) -> void:
 	transitions += 1
 	print("day ",trip.game_day()+1," ", "%02d:%02d" % [int(trip.hour), int(fmod(trip.hour,1)*60)]," ",target,"/",action," -> ",response)
 
+func check_mail_window() -> void:
+	check(Schedule.period(4.999999999999998)==3 and Schedule.period(5.0)==0,"Last instant of night and first postal shift")
+	# Delay before collection, hour of waiting, expected registration day.
+	for sample in [[0.0,12.85,1],[0.0,4.999999,1],[18.0,1.75,2]]:
+		var j := Journey.new()
+		j.new_game(false)
+		Act.start(j)
+		Act.perform(j,"home","letter")
+		Act.perform(j,"vera","accept_mail")
+		j._advance_clock(sample[0])
+		Act.perform(j,"post","collect")
+		Act.perform(j,"farm_mail","deliver_farm")
+		Act.perform(j,"station","deliver_station")
+		j._advance_clock(fposmod(sample[1]-j.hour,24.0))
+		check(j.save_game(slot) and j.load_game(slot),"Restore receipts at %s"%sample[1])
+		var wait: String = Act.options(j,"post").get("wait_open","")
+		check(wait.contains("завтра") == (j.game_day()<sample[2]),"Warn before waiting overnight")
+		var before := j.absolute_minutes()
+		var elapsed := j.elapsed
+		check(not Act.perform(j,"post","wait_open").is_empty(),"Wait for the postal shift from %s"%sample[1])
+		check(j.game_day()==sample[2] and j.hour==5.0 and Act.options(j,"vera").has("register"),"First eligible shift from %s"%sample[1])
+		check(is_equal_approx(before+(j.elapsed-elapsed)*60.0,j.absolute_minutes()),"Waiting advances the clock consistently")
+		check(Act.perform(j,"post","wait_open").is_empty(),"Do not skip a second day of open registration")
+		j._advance_clock(12.0)
+		check(not Act.options(j,"vera").has("register") and Act.options(j,"post").has("wait_open"),"The manifest closes at 17:00")
+		Act.perform(j,"post","wait_open")
+		check(j.game_day()==sample[2]+1 and j.hour==5.0 and Act.options(j,"vera").has("register"),"Next morning after a missed shift")
+
 func _init() -> void:
+	check_mail_window()
 	check(Act.journal(trip).is_empty(),"Old trip must stay independent")
 	trip.new_game(true)
 	Act.start(trip)
@@ -60,10 +89,18 @@ func _init() -> void:
 	step("station","deliver_station")
 	check(not Act.options(trip,"vera").has("register"),"Same-day postal manifest")
 	step("shop","accept_neighbor")
+	check(not Act.options(trip,"stove").has("cook") and Act.perform(trip,"stove","cook").is_empty(), "Keep fuel away from the stove")
+	check(trip.inventory.move(trip.inventory.can_at("hand"),"trunk"),"Stow the can")
+	var supplies := [trip.food,trip.water]
 	step("stove","cook")
-	check(trip.meals==1,"Personal serving")
+	check(trip.meals==1 and trip.inventory.in_hand() == trip.inventory.first("meals") and supplies==[trip.food,trip.water],"Personal serving from the grocer's ingredients")
 	step("station","serve")
-	check(not Act.perform(trip,"stove","supper").is_empty() and trip.meals==0,"Eat real food")
+	check(not Act.options(trip,"stove").has("supper"),"The stove cannot eat on the player's behalf")
+	var action := preload("res://scripts/items/hand_action.gd")
+	var scene := {"journey":trip,"car":null}
+	var meal = trip.inventory.in_hand()
+	var offer := action.plan(scene,meal,Vector3.ZERO,Vector3.FORWARD,true)
+	check(offer.get("verb","")=="eat" and not action.apply(scene,meal,"eat",Vector3.ZERO).is_empty() and trip.meals==0,"Eat real food")
 	check(Schedule.period(trip.hour)==2 and Act.greeting(trip,"square").contains("Нина у АЗС"),"Evening search")
 	check(not Act.perform(trip,"nina","ask_beacon").is_empty(),"Hear Nina in the evening")
 	check(Act.options(trip,"crate").is_empty(),"Premature crate release")

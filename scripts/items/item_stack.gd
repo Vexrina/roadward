@@ -2,12 +2,17 @@ extends RefCounted
 
 const Catalog := preload("res://scripts/station/loot_catalog.gd")
 const ItemDef := preload("res://scripts/items/item_def.gd")
+const BELT_SIZE := 6
+const QUALITY := {"normal":"Обычно", "perfect":"Идеально", "burned":"Подгорело"}
 
 var uid: int
 var id: String
 var def: ItemDef
 var count := 1
 var place := "pack"
+# A drawn stack keeps its slot reserved until stowed, given away or consumed.
+var belt_slot := -1
+var quality := "normal"
 var freshness := 1.0
 var temperature := 20.0
 var durability := 0
@@ -56,6 +61,7 @@ func age(hours: float, ambient: float, chilled: bool) -> void:
 
 func summary() -> String:
 	var info := tr("%s × %d · %.2f кг") % [Catalog.label(id),count,mass()]
+	if "dish" in def.tags: info += " · " + tr(QUALITY[quality])
 	if spoils(): info += " · %d%%" % ceili(freshness*100) if freshness > 0 else tr(" · испорчено")
 	if not def.temperature.is_empty(): info += " · %.0f °C" % temperature
 	if insulated: info += tr(" · в термосе")
@@ -65,6 +71,8 @@ func summary() -> String:
 
 func serialize() -> Dictionary:
 	var data := {"id":id,"count":count,"uid":uid,"place":place}
+	if belt_slot >= 0: data.belt_slot = belt_slot
+	if quality != "normal": data.quality = quality
 	if spoils(): data.freshness = freshness
 	if not def.temperature.is_empty():
 		data.temperature = temperature
@@ -95,6 +103,13 @@ func restore(data: Dictionary) -> bool:
 	if not number(data.get("count"),1,def.stack_max,true) or not number(data.get("uid"),1,2147483647,true): return false
 	if not data.get("place") is String or not data.get("secured",false) is bool: return false
 	place = data.place
+	if data.has("belt_slot"):
+		if place not in ["hand", "belt"] or def.volume != Vector3i.ONE or canister() or heavy(): return false
+		if not number(data.belt_slot, 0, BELT_SIZE - 1, true): return false
+		belt_slot = int(data.belt_slot)
+	if data.has("quality"):
+		if "dish" not in def.tags or not data.quality is String or not QUALITY.has(data.quality): return false
+		quality = data.quality
 	uid = int(data.uid)
 	count = int(data.count)
 	secured = data.get("secured",false)

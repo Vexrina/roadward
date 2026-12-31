@@ -92,11 +92,12 @@ func _building(start: bool) -> void:
 		_pavilion_roof(center)
 		for x in [-2.95,2.95]:
 			for z in [-2.8,2.8]: box(center+Vector3(x,1.35,z),Vector3(0.18,2.7,0.18),WOOD,true)
-		box(center+Vector3(0,0.83,0.6),Vector3(2.6,0.16,0.94),WOOD,true,"supplies")
-		for x in [-1.0,1.0]: box(center+Vector3(x,0.4,0.6),Vector3(0.21,0.8,0.66),METAL)
-		for z in [-0.38,1.62]:
-			box(center+Vector3(0,0.46,z),Vector3(2.7,0.16,0.45),WOOD,true,"chair")
-			for x in [-1.0,1.0]: box(center+Vector3(x,0.2,z),Vector3(0.18,0.4,0.3),METAL)
+		var table: Vector3 = center+plan.furniture.table
+		box(table,Vector3(2.6,0.16,0.94),WOOD,true,"supplies")
+		for x in [-1.0,1.0]: box(table+Vector3(x,-.43,0),Vector3(0.21,0.8,0.66),METAL)
+		for z in [-.98,1.02]:
+			box(table+Vector3(0,-.37,z),Vector3(2.7,0.16,0.45),plan.trim,true,"chair")
+			for x in [-1.0,1.0]: box(table+Vector3(x,-.63,z),Vector3(0.18,0.4,0.3),METAL)
 	if kind == "Заправка":
 		var kiosks := center - Vector3(16,0,0)
 		box(kiosks+Vector3(12.37,1.06,1.7),Vector3(0.62,0.16,1.95),CREAM,true,"counter")
@@ -353,8 +354,9 @@ func _frontage(center: Vector3, house: bool) -> void:
 	var fascia := center+Vector3(-3.43,2.77 if house else 2.45,1.56)
 	box(fascia,Vector3(0.13,0.46,3.35),plan.roof.darkened(0.35))
 	for y in [-0.217,0.217]:
-		box(fascia+Vector3(-0.006,y,0),Vector3(0.15,0.029,3.37),CREAM)
+		box(fascia+Vector3(-0.006,y,0),Vector3(0.15,0.029,3.37),plan.trim)
 	wall_label(fascia+Vector3.LEFT*0.072,-PI/2,plan.name.to_upper(),0.006)
+	_dress_front(center,house)
 	# Different yards leave different traces of work beside the building.
 	var store := center+Vector3(1.7,0,-4.45)
 	store.y = _height(store)
@@ -416,6 +418,41 @@ func _story_sign() -> void:
 	for i in 4:
 		box(at+Vector3(-0.081,0.02-i*0.085,0.06 if i == 3 else 0.0),Vector3(0.007,0.015,0.35 if i == 3 else 0.64),METAL)
 
+func _dress_front(center: Vector3, house: bool) -> void:
+	var accent: Color = plan.trim
+	var frame: Color = plan.roof.darkened(.28)
+	var strip := center+Vector3(-3.42,2.38 if house else 2.08,1.64)
+	if not house:
+		for side in [-1,1]:
+			box(center+Vector3(-3.42,1.31,side*2.83),Vector3(.14,2.62,.14),frame,true)
+		box(center+Vector3(-3.42,2.26,0),Vector3(.15,.16,5.78),frame)
+	match floori(float(plan.decor)/Plan.TRIMS.size()):
+		0: # A pair of painted shutters.
+			for side in [-1,1]:
+				for i in 4:
+					box(strip+Vector3(0,-.91+i*.24,1.58*side+.24),Vector3(.09,.21,.23),accent)
+		1: # Striped canvas above the service hatch.
+			for i in 8:
+				world._put(batches,0,strip+Vector3(-.25,0,-1.47+.42*i),Vector3(.9,.08,.42),accent if i%2 else frame,0,.19)
+		2: # Timber brackets and a string of small pennants.
+			for i in 8:
+				world._put(batches,1,strip+Vector3(-.12,-.06,-1.37+.39*i),Vector3(.33,.31,.05),accent if i%2 else CREAM,0,PI)
+		3: # Hanging lamps on the ends of the lintel.
+			for side in [-1,1]:
+				box(strip+Vector3(-.12,.08,side*1.35),Vector3(.49,.08,.09),WOOD)
+				box(strip+Vector3(-.31,-.1,side*1.35),Vector3(.18,.31,.18),accent)
+				box(strip+Vector3(-.31,-.29,side*1.35),Vector3(.22,.06,.22),frame)
+	var nameplate := center+Vector3(-3.39 if house else -3.49,1.67,-3.15 if house else -2.83)
+	box(nameplate,Vector3(.12,.43,1.11),frame)
+	wall_label(nameplate+Vector3.LEFT*.07,-PI/2,tr(plan.role),.0032)
+	if not house: return
+	if plan.type in ["Рыбацкий домик","Ферма","Кафе"]:
+		for i in 3:
+			world._put(batches,2,center+Vector3(1.95+i*.43,1.69,3.51),Vector3(.22,.39,.2),accent.lerp(ROOF,.21*i))
+	else:
+		for i in 3:
+			box(center+Vector3(1.98+i*.36,1.94,3.5),Vector3(.28,.42,.08),accent if i%2 else frame)
+
 func _staff(start: bool) -> void:
 	if start and world.prival_enabled: return
 	var center: Vector3 = plan.center
@@ -446,19 +483,23 @@ func _stock(legacy: String, start: bool) -> void:
 	var center: Vector3 = plan.center
 	var house: bool = plan.type not in ["Смотровая","Лагерь"]
 	var context := {"kind":plan.type,"biome":plan.biome,"civilization":plan.civilization,"inhabited":plan.inhabited}
-	var shelf := center+Vector3(-0.82,1.30,3.37) if house else center+Vector3(-0.92,1.3,-1.7)
+	var shelf: Vector3 = center+plan.furniture.rack
 	box(shelf-Vector3.UP*0.09,Vector3(1.3,0.095,0.56),METAL,true)
 	for x in [-0.48,0.48]: box(shelf+Vector3(x,-0.25,0.14),Vector3(0.06,0.35,0.07),METAL)
-	_slot(shelf,"rack_music","media_rack",context,"disc",legacy)
-	var tin := center+Vector3(1.42,1.125,1.52) if house else center+Vector3(-0.9,1.04,0.6)
-	_slot(tin,"table_tin","shelf",context,"food",legacy,"food" if start else "")
-	var bottle := center+Vector3(0.4,0.72,3.08) if house else center+Vector3(0.4,1.1,0.6)
-	_slot(bottle,"bench_flask","shelf",context,"water",legacy)
+	if not house:
+		for x in [-.5,.5]: box(shelf+Vector3(x,-.65,0),Vector3(.09,1.24,.09),WOOD)
+		box(center+Vector3(-2.95,1.11,1.87),Vector3(.64,.12,3.4),WOOD,true,"supplies")
+		for z in [.45,2.68]: box(center+Vector3(-2.95,.55,z),Vector3(.17,1.1,.42),METAL)
+		box(center+Vector3(-.68,1.35,-2.65),Vector3(1.65,.12,.58),plan.trim,true)
+		for x in [-1.36,-.18]: box(center+Vector3(x,.66,-2.65),Vector3(.12,1.32,.42),WOOD)
+		box(center+Vector3(2.67,.31,.15),Vector3(.72,.58,.72),WOOD,true)
+	else:
+		box(center+Vector3(.74,1.35,-3.46),Vector3(.95,.12,.52),plan.trim)
+		box(center+Vector3(-3.03,1.11,1.97),Vector3(.61,.12,3.4),plan.trim)
 	var crate := center+Vector3(1.85,0,4.35)
 	crate.y = _height(crate)
 	box(crate+Vector3.UP*0.26,Vector3(0.95,0.52,0.74),WOOD,true)
 	for x in [-0.34,0.34]: box(crate+Vector3(x,0.27,0.01),Vector3(0.08,0.56,0.77),METAL)
-	_slot(crate+Vector3.UP*0.64,"tool_box","crate",context,"scrap",legacy)
 	# A salvaged luggage trunk with metal bands and two latches.
 	var chest := center+Vector3(0.15,0,4.5)
 	chest.y = _height(chest)
@@ -466,24 +507,28 @@ func _stock(legacy: String, start: bool) -> void:
 	for x in [-0.42,0.42]:
 		box(chest+Vector3(x,0.26,0),Vector3(0.075,0.52,0.69),CREAM)
 		box(chest+Vector3(x,0.38,0.36),Vector3(0.11,0.13,0.025),WOOD)
-	_slot(chest+Vector3.UP*0.61,"visitor_boot","trunk",context)
 	var porch := center+Vector3(-1.78,0,4.48)
 	porch.y = _height(porch)
 	box(porch+Vector3.UP*0.70,Vector3(1.4,0.16,0.82),WOOD,true)
 	for x in [-0.62,0.62]: box(porch+Vector3(x,1.07,-0.32),Vector3(0.12,2.14,0.13),WOOD,true)
 	box(porch+Vector3.UP*2.18,Vector3(1.75,0.13,1.38),plan.roof)
-	_slot(porch+Vector3.UP*0.92,"porch_bin","awning",context)
-	var bush := center+Vector3(3.4,0,4.85)
+	var bush: Vector3 = center+plan.sockets.hedge_cache[1]-Vector3(0,.34,.59)
 	bush.y = _height(bush)
 	world._put(batches,2,bush+Vector3.UP*0.39,Vector3(1.32,0.83,1.1),Color("#687e56"))
-	_slot(bush+Vector3(0,0.34,0.59),"hedge_cache","bushes",context)
 	if plan.biome in [1,2,4] and plan.type != "Рыбацкий домик":
 		for i in 7: world._put(batches,2,bush+Vector3(sin(i)*0.46,0.53,cos(i)*0.36),Vector3.ONE*0.12,ROOF)
 		world._block(self,bush+Vector3.UP*0.38,Vector3(1.1,0.76,0.73),"forage")
-	var tray := center+Vector3(-1.38,0.83,1.9)
+	var tray: Vector3 = center+plan.furniture.tray
 	box(tray-Vector3.UP*0.12,Vector3(0.75,0.16,0.71),METAL,true)
 	box(tray-Vector3.UP*0.47,Vector3(0.18,0.69,0.19),WOOD,true)
-	_slot(tray+Vector3.UP*0.08,"exchange_tray","exchange",context)
+	var legacy_items := {"rack_music":"disc","table_tin":"food","bench_flask":"water","tool_box":"scrap"}
+	var exterior := {"tool_box":crate.y,"visitor_boot":chest.y,"porch_bin":porch.y,"hedge_cache":bush.y,"side_basket":bush.y}
+	for id: String in plan.sockets:
+		var spot: Array = plan.sockets[id]
+		var at: Vector3 = center+spot[1]
+		if exterior.has(id): at.y = exterior[id]+spot[1].y
+		var fixed := "food" if start and id=="table_tin" else ""
+		_slot(at,id,spot[0],context,legacy_items.get(id,""),legacy,fixed)
 
 func _slot(at: Vector3, id: String, tag: String, context: Dictionary, old_item := "", legacy := "", fixed_item := "") -> void:
 	var object = Pickup.make_slot(site_id,id,tag,context,old_item,legacy,fixed_item)
@@ -520,7 +565,7 @@ func wall_label(at: Vector3, yaw: float, title: String, pixels: float) -> void:
 func room(center: Vector3, kind: String) -> void:
 	var industrial := kind in ["Гараж","Заправка","Метеопост"]
 	var paint := Color("#839999") if industrial else WOOD
-	var siding := paint.lerp(plan.get("roof",ROOF),0.22)
+	var siding := paint.lerp(plan.get("roof",ROOF),0.22).lerp(plan.get("trim",CREAM),.14)
 	if not plan.get("inhabited",true): siding = siding.lerp(Color("#807d73"),0.54)
 	var roof: Color = plan.get("roof",ROOF)
 	var style: int = plan.get("building",0)
@@ -584,6 +629,7 @@ func room(center: Vector3, kind: String) -> void:
 	for y in [0.55,1.18,1.83]:
 		box(center+Vector3(2.84,y,-1.45),Vector3(0.68,0.09,3.45),WOOD,true)
 		for i in 5:
+			if i==4 and y==.55 and plan.has("sockets"): continue
 			var z: float = -2.75+i*0.58
 			box(center+Vector3(2.83,y+0.19,z),Vector3(0.35,0.29,0.37),[CREAM,METAL,ROOF][i%3])
 			box(center+Vector3(2.651,y+0.18,z),Vector3(0.018,0.085,0.29),[METAL,CREAM,CREAM][i%3])
@@ -599,10 +645,12 @@ func room(center: Vector3, kind: String) -> void:
 		box(center+Vector3(0,3.08,z),Vector3(6.6,0.2,0.14),WOOD.darkened(0.25))
 	box(center+Vector3(-0.2,2.94,0.12),Vector3(0.05,0.51,0.05),METAL)
 	world._put(batches,1,center+Vector3(-0.2,2.6,0.12),Vector3(0.66,0.29,0.66),CREAM)
-	box(center+Vector3(0.45,0.48,3.08),Vector3(2.3,0.14,0.54),WOOD,true,"chair")
-	box(center+Vector3(0.45,0.88,3.35),Vector3(2.3,0.49,0.12),METAL,true)
-	for x in [-0.46,1.36]: box(center+Vector3(x,0.22,3.08),Vector3(0.16,0.44,0.44),WOOD)
-	var table := center+Vector3(1.82,0.91,1.48)
+	var furniture: Dictionary = plan.get("furniture",{})
+	var bench: Vector3 = center+furniture.get("bench",Vector3(.45,.48,3.08))
+	box(bench,Vector3(2.3,0.14,0.54),WOOD,true,"chair")
+	box(bench+Vector3(0,.4,.27),Vector3(2.3,0.49,0.12),plan.get("trim",METAL),true)
+	for x in [-.91,.91]: box(bench+Vector3(x,-.26,0),Vector3(0.16,0.44,0.44),WOOD)
+	var table: Vector3 = center+furniture.get("table",Vector3(1.82,.91,1.48))
 	box(table,Vector3(1.85,0.17,1.08),WOOD,true,"workbench" if kind=="Гараж" else "supplies")
 	for x in [-0.75,0.75]:
 		for z in [-0.39,0.39]: box(table+Vector3(x,-0.46,z),Vector3(0.14,0.89,0.14),METAL)
@@ -640,7 +688,7 @@ func room(center: Vector3, kind: String) -> void:
 	lamp.distance_fade_length = 8
 	add_child(lamp)
 
-func resident(at: Vector3, kind: String, points: PackedVector3Array, coat: Color) -> StaticBody3D:
+func resident(at: Vector3, kind: String, points: PackedVector3Array, coat: Color, carry_prop := true) -> StaticBody3D:
 	var actor := Resident.new()
 	actor.position = at
 	actor.stations.append(at)
@@ -661,7 +709,7 @@ func resident(at: Vector3, kind: String, points: PackedVector3Array, coat: Color
 			var parts := [[],[],[]]
 			world._put(parts,0,Vector3(0,-0.24 if arm else -0.34,0),Vector3(0.16,0.48 if arm else 0.68,0.2), coat if arm else METAL.darkened(0.23))
 			world._put(parts,0,Vector3(0,-0.51 if arm else -0.72,0.04),Vector3(0.15,0.16,0.17 if arm else 0.32),Color("#cda084") if arm else WOOD.darkened(0.4))
-			if arm and side == 1:
+			if arm and side == 1 and carry_prop:
 				if kind == "npc":
 					# Nina checks a handheld radio while moving between the fire and transmitter.
 					world._put(parts,0,Vector3(0,-0.49,0.14),Vector3(0.13,0.25,0.08),METAL.darkened(0.45))

@@ -194,7 +194,8 @@ static func use(trip, id: String) -> String:
 	return "%s · %s" % [Catalog.label(id), {"food":trip.tr("+1 еда"),"forage":trip.tr("+1 еда"),"drink":trip.tr("+1 вода"),"material":trip.tr("+1 лом"),"part":trip.tr("+1 деталь"),"keepsake":trip.tr("+1 жетон")}[group]]
 
 # Bit positions are persisted. Append new slots at the end.
-const SLOT_ORDER := ["rack_music","table_tin","bench_flask","tool_box","visitor_boot","porch_bin","hedge_cache","exchange_tray"]
+const SLOT_ORDER := ["rack_music","table_tin","bench_flask","tool_box","visitor_boot","porch_bin","hedge_cache","exchange_tray",
+	"counter_left","counter_right","window_pot","floor_bag","lower_stack","side_basket"]
 
 static func compact(state: Dictionary) -> void:
 	var masks := {}

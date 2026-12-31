@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Roadward · Плейтест 0.7</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f7f6f0;color:#1b3631;font:16px/1.5 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+main,header div{max-width:1450px;margin:auto;padding:2rem clamp(1rem,4vw,4rem)}
+header{background:#183c34;color:#fff}
+header p{margin:0;color:#fed697;letter-spacing:.14em;font-size:13px;font-weight:650}
+h1{font-size:clamp(1.65rem,4vw,2.4rem);line-height:1.2;margin:.35rem 0 1.65rem}
+dl{display:grid;grid-template-columns:repeat(4,1fr);margin:0;gap:1.2rem}
+dl div{padding:0 0 0 1rem;margin:0;border-left:2px solid #498471}
+dt{font-size:14px;color:#d4e4db}
+dd{font-size:1.8rem;font-weight:650;margin:0}
+dd small{color:#d4e4db;font-size:14px;font-weight:400}
+section{margin-bottom:2.1rem}
+h2{font-size:1.3rem;line-height:1.25;margin:0 0 .45rem}
+p{color:#415e55;margin:.4rem 0 1rem;max-width:96ch}
+code{font-size:.92em;color:#174e43}
+.scroll{overflow-x:auto;border:1px solid #d5dfd4;border-radius:10px}
+table{border-collapse:collapse;font-size:14px;width:100%;text-align:right;background:#fff}
+th{font-weight:600;line-height:1.25;color:#244b42;background:#e4ece4;vertical-align:bottom}
+th,td{padding:.75rem .65rem}
+td{white-space:nowrap;border-top:1px solid #e6e9e3}
+td:first-child,th:first-child{text-align:left;font-weight:650}
+tbody tr:hover{background:#fbf2da}
+.sessions :is(th,td):is(:nth-child(8),:nth-child(12)){background:#faedcf;color:#634423;font-weight:650}
+.note{margin:.65rem 0 0;font-size:14px}
+details{border-top:1px solid #c9d6cb}
+summary{cursor:pointer;padding:.85rem 0;color:#24574b;font-weight:600}
+ol{list-style:none;padding:0;columns:22rem;column-gap:2rem;margin:0 0 1.35rem}
+li{break-inside:avoid;padding:.3rem 0;border-bottom:1px solid #e2e7df;font-size:14px}
+time{display:inline-block;width:4rem;color:#546d65;font-family:Consolas,monospace}
+footer{font-size:14px;padding-top:.7rem;border-top:1px solid #cad6cd}
+@media(max-width:850px){dl{grid-template-columns:repeat(2,1fr)}}
+@media print{
+  @page{size:landscape;margin:12mm}
+  main,header div{padding:0}
+  header{margin-bottom:1.2rem}
+  body,header,dt,dd small,header p{color:#000;background:white}
+  table,th,td{font-size:10pt;padding:.4rem}
+  .scroll{overflow:visible}
+  tr,h2,summary{break-inside:avoid}
+}
+</style>
+<header><div>
+  <p>ROADWARD &nbsp; / &nbsp; 0.7</p>
+  <h1>Плейтест в дороге</h1>
+  <dl>
+    <div><dt>Поездки</dt><dd>$count</dd></div>
+    <div><dt>Длительность 45–60 мин</dt><dd>$full <small>из $count</small></dd></div>
+    <div><dt>До добровольной остановки</dt><dd>$median <small>$known</small></dd></div>
+    <div><dt>Поручения с полным замером</dt><dd>$measured</dd></div>
+  </dl>
+</div></header>
+<main>
+  <section>
+    <h2>Первые действия и остановки</h2>
+    <p>Время указано в минутах и секундах от начала поездки. Для первой возможной и подтверждённой остановки отсчёт начинается с выезда. В жёлтых столбцах показаны отметки наблюдателя из <code>review.csv</code>.</p>
+    <div class="scroll"><table class="sessions">
+      <thead><tr>
+        <th>Поездка</th><th>Роль</th><th>Всего</th><th>Первый<br>выход</th><th>Ждал<br>выхода</th><th>Выезд</th>
+        <th>Первая<br>возможная</th><th>По своей<br>воле</th><th>E / TAB</th><th>Доля E</th>
+        <th>Вид, фото<br>или мойка</th><th>Ради<br>вида</th><th>Крафт /<br>готовка</th>
+      </tr></thead>
+      <tbody>$sessions</tbody>
+    </table></div>
+    <p class="note">Знак ≥ означает, что есть время последнего события, но нет конца поездки. Прочерк означает, что данных нет. Доля E учитывает выбор по E/Y и открытие меню по TAB/X. Смотровая, снимок и мойка на одной остановке учитываются один раз.</p>
+  </section>
+  <section>
+    <h2>Длительность поручений</h2>
+    <p><b>В пределах 2–5 минут</b> · $short &nbsp; &nbsp; <b>В пределах 10–15 минут</b> · $medium</p>
+    <p>Расчётное время в пути дано для скорости 15 м/с. Фактическое время включает остановки и все этапы. Для отменённых и незавершённых поручений показано время наблюдения без оценки попадания в цель.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>Поездка</th><th>№</th><th>Поручение</th><th>Этапы</th><th>Путь</th><th>Расчёт</th><th>Замер</th><th>Цель</th><th>Срок</th><th>Итог</th></tr></thead>
+      <tbody>$tasks</tbody>
+    </table></div>
+  </section>
+  <section>
+    <h2>Метки для просмотра видео</h2>
+    <p>Раскройте поездку, чтобы найти эпизод. Для E и TAB отмечено первое срабатывание. Уточните у участника, почему он остановился, и проверьте момент на записи.</p>
+    $timelines
+  </section>
+  <footer>
+    <p>Каждый журнал описывает одну поездку. Участие пяти разных игроков, согласие на запись и ответы на вопросы проверяются отдельно. После заполнения <code>review.csv</code> повторите команду сборки отчёта.</p>
+  </footer>
+</main>
+</html>

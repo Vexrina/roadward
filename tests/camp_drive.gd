@@ -50,7 +50,7 @@ var history: Array[String] = []
 
 # Follow the same baked road lines as the map. Only game controls move the car.
 # Each leg can run backwards along its curves, independently of gearbox choice.
-func follow(ids: Array, from_arc: float, to_arc: float, backwards := false, reverse_gear := false) -> bool:
+func follow(ids: Array, from_arc: float, to_arc: float, backwards := false, reverse_gear := false, sample := Callable()) -> bool:
 	var graph = game.world.graph
 	var index := 0
 	var gear := -1.0 if reverse_gear else 1.0
@@ -61,6 +61,7 @@ func follow(ids: Array, from_arc: float, to_arc: float, backwards := false, reve
 		var id: String = ids[index]
 		var curve: Curve3D = graph.curves[id]
 		var arc := curve.get_closest_offset(car.position)
+		if sample.is_valid(): sample.call(id,arc,tick)
 		var end := to_arc if index == ids.size()-1 else (0.0 if backwards else curve.get_baked_length())
 		var left := (end-arc)*sign_arc
 		var ahead := clampf(absf(car.speed)*0.45+3,4,9)
@@ -198,6 +199,8 @@ func _run() -> void:
 	game.begin()
 	game.set_physics_process(false)
 	car = game.car
+	# The route follower holds the brake while correcting its speed.
+	car.handbrake_hold = true
 	await scenario()
 	game.disconnect_game("")
 	for suffix in ["", ".bak", ".tmp"]:

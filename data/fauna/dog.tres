@@ -4,6 +4,7 @@
 
 [resource]
 script = ExtResource("1")
+mass_kg = 24.0
 behavior = "peaceful"
 scale_factor = 0.46
 fur = Color(0.890196, 0.831373, 0.721569, 1)

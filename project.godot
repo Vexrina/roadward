@@ -11,11 +11,15 @@ config_version=5
 [application]
 
 config/name="Дальняя дорога"
-config/version="0.6.0"
+config/version="0.7.0"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.7", "C#", "GL Compatibility")
 run/max_fps=60
 config/icon="res://icon.svg"
+
+[audio]
+
+driver/enable_input=true
 
 [display]
 

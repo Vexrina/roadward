@@ -1,0 +1,32 @@
+[gd_resource type="Resource" script_class="VehicleConfig" format=3]
+
+[ext_resource type="Script" path="res://scripts/vehicle/vehicle_config.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = "motorhome"
+title = "Дом на колёсах"
+mass_kg = 3500.0
+center_of_mass_height = 0.84
+hull_size = Vector3(2.35, 2.5, 6.6)
+wheel_radius = 0.43
+wheelbase_m = 3.8
+track_m = 2.2
+tire_width = 0.26
+suspension_travel = 0.33
+spring_n_per_m = 67000.0
+damping_ns_per_m = 8900.0
+anti_roll_n_per_m = 33200.0
+max_steer_low = 32.0
+cornering_g = 0.906
+steer_rate = 2.35
+front_brake_n = 14700.0
+rear_brake_n = 10400.0
+engine_force_n = 11500.0
+transmission_type = "automatic"
+gear_ratios = PackedFloat32Array(18.7, 12.1, 8.8, 7.0, 5.9)
+reverse_ratio = 17.6
+top_speed_mps = 28.0
+air_resistance = 0.00155
+tank_liters = 100.0
+liters_per_100km = 58.0

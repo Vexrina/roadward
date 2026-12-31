@@ -96,7 +96,7 @@ func interaction_title(ctx: Dictionary) -> String:
 		"traveler":
 			if Act.waybill_pending(journey):
 				if journey.at_stop() and journey.stop_number()==1: return tr("Дежурный почты")
-			elif (journey.prival_act.is_empty() or journey.prival_act.cargo) and not journey.endless and journey.chapter < journey.PEOPLE.size():
+			elif journey.north.is_empty() and (journey.prival_act.is_empty() or journey.prival_act.cargo) and not journey.endless and journey.chapter < journey.PEOPLE.size():
 				return tr(journey.PEOPLE[journey.chapter])
 			return str(get_parent().get_meta("resident_name",tr("Путник")))
 		"counter": return tr("Касса")
@@ -115,6 +115,8 @@ func _verb(action: String, journey) -> String:
 func interaction_prompt(ctx: Dictionary = {}) -> String:
 	var action := action_for(ctx)
 	if PROMPTS.has(action): return tr(PROMPTS[action])
+	if action=="pour" and ctx.journey.field_actions("pour").is_empty():
+		return tr("Нужна канистра для бензина")
 	var verb := _verb(action,ctx.journey)
 	if verb.is_empty(): return ""
 	return interaction_title(ctx) + " · " + verb
@@ -122,7 +124,7 @@ func interaction_prompt(ctx: Dictionary = {}) -> String:
 const ICONS := {
 	"npc":"☏", "traveler":"☏", "fire":"☀", "pump":"◈", "buy":"¤",
 	"bed":"☀", "chair":"☀", "tent":"☀",
-	"open":"↥", "close":"↧", "store":"↓", "take":"↑", "pour":"◉", "board":"↪",
+	"open":"↥", "close":"↧", "store":"↓", "take":"↑", "board":"↪",
 	"local_story":"✎", "pickup":"＋", "visit_stop":"✎", "encounter":"◇"
 }
 
@@ -133,9 +135,7 @@ func get_actions(ctx: Dictionary = {}) -> Array:
 	if action in ["occupied","poor_counter","poor_pump","full"]:
 		options.append({"id":"inspect","label":interaction_prompt(ctx),"icon":"◇"})
 	if action not in ["far",""] and (kind in ["fire","stove","pump","counter","store","take","open","close","board","pour","workbench","encounter","supplies"] or kind.begins_with("cargo_")):
-		var additional: Array = journey.item_options(kind)
-		if action == "pour" and additional.any(func(item): return item.id.begins_with("kit/pour/")): options.clear()
-		options.append_array(additional)
+		options.append_array(journey.item_options(kind))
 	return options
 
 func _primary(action: String,ctx: Dictionary) -> Array:
@@ -146,6 +146,8 @@ func _primary(action: String,ctx: Dictionary) -> Array:
 		if journey.inventory.carrying_fuel():
 			return [{"id":"inspect","label":tr("Уберите канистру подальше от костра"),"icon":ICONS.fire}]
 		return [{"id":"sleep/ground","label":tr("Лечь у костра"),"icon":ICONS.fire}]
+	if action=="chair" and get_parent().get_meta("fireside",false):
+		return [{"id":"fireside/sit","label":tr("Присесть у костра"),"icon":ICONS.chair}]
 	if action in ["bed","chair","tent"]:
 		return [{"id":"sleep/"+action,"label":tr("Устроиться на ночлег"),"icon":ICONS[action]}]
 	if action == "pickup":
@@ -159,14 +161,12 @@ func _primary(action: String,ctx: Dictionary) -> Array:
 			for item_id: String in Memory.available(journey):
 				choices.append({"id":"leave/%d/%s"%[rev,item_id], "label":tr("Оставить · %s") % Catalog.label(item_id), "icon":"↓"})
 		return choices
-	var primary := {"id":action, "label":_verb(action,journey), "icon":ICONS[action]}
-	if action == "pour": primary.hold_time = minf(journey.held_fuel,100-journey.fuel)*journey.vehicle_config.tank_liters/100.0
-	return [primary]
+	return [{"id":action, "label":_verb(action,journey), "icon":ICONS[action]}]
 
 func interact(ctx: Dictionary, action_id: String) -> String:
 	var car = ctx.car
 	var journey = ctx.journey
-	if ctx.get("passenger",false) or not is_instance_valid(car) or journey == null: return ""
+	if not is_instance_valid(car) or journey == null or car.passenger_view or not ctx.get("authority",not ctx.get("passenger",false)): return ""
 	if not get_actions(ctx).any(func(a): return a.id == action_id): return ""
 	var action := action_for(ctx)
 	if action == "pickup":
@@ -212,12 +212,6 @@ func interact(ctx: Dictionary, action_id: String) -> String:
 			journey.move_can("trunk")
 		"take":
 			journey.move_can("hand")
-		"pour":
-			var amount := minf(100 - journey.fuel, journey.held_fuel)
-			journey.fuel += amount
-			var can = journey.inventory.can_at("hand")
-			can.liters = maxf(0,can.liters-amount*journey.vehicle_config.tank_liters/100)
-			journey.inventory.revision += 1
 		"board":
 			car.toggle_foot()
 			return ""

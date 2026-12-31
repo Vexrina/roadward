@@ -38,6 +38,18 @@ func _run() -> void:
 	quit(1 if failures else 0)
 
 func _catalog() -> void:
+	# ITEMS is only the random loot pool. Include crafted dishes and gear.
+	var fallback := preload("res://scripts/station/loot_prop.gd").new()
+	fallback.build("__unknown__")
+	var packet := _geometry(fallback)
+	fallback.free()
+	for file in ResourceLoader.list_directory("res://data/items/"):
+		if not file.ends_with(".tres"): continue
+		var model := Catalog.definition(file.get_basename()).scene.instantiate()
+		root.add_child(model)
+		var geometry := _geometry(model)
+		check(not geometry.is_empty() and geometry!=packet,"Missing item model "+file)
+		model.free()
 	var silhouettes := {}
 	for id in Catalog.ITEMS:
 		var def := Catalog.definition(id)
@@ -61,6 +73,14 @@ func _catalog() -> void:
 	check(loot.size() == Catalog.ITEMS.size(),"Catalog coverage")
 	print("Physical loot per stop, 200 stops × 6 slots: ",loot.values().reduce(func(a,b): return a+b,0)/200.0)
 
+func _geometry(model: Node) -> Array:
+	var geometry := []
+	for part in model.get_children():
+		if part is MeshInstance3D:
+			var material := part.material_override as StandardMaterial3D
+			geometry.append([part.transform,part.mesh.get_class(),material.albedo_color if material else null])
+	return geometry
+
 func _kitchen() -> void:
 	check(Kitchen.recipes().size() >= 20,"At least twenty recipes")
 	for id: String in Kitchen.recipes():
@@ -68,6 +88,11 @@ func _kitchen() -> void:
 		var recipe: Kitchen.Recipe = Kitchen.recipes()[id]
 		for ingredient in recipe.ingredients:
 			trip.inventory.set_count(ingredient,recipe.ingredients[ingredient])
+		if recipe.has_station_rules():
+			var snapshot := trip.inventory.snapshot()
+			check(not trip.perform_field_action("craft","kit/start/"+id) and trip.inventory.snapshot()==snapshot,
+				"Physical stations required for "+id)
+			continue
 		check(trip.perform_field_action("craft","kit/start/"+id),"Start "+id)
 		check(not trip.perform_field_action("craft","kit/start/"+id),"No duplicate portions")
 		if recipe.chop:
@@ -216,7 +241,7 @@ func _vehicle_storage() -> void:
 func _save() -> void:
 	var trip := Journey.new()
 	check(trip.load_game("res://tests/fixtures/journey_v020.json"),"Read v0.2")
-	check(trip.save_version == 3 and trip.inventory.amount("water") == 3 and trip.inventory.can_at("trunk").liters == 10,"Migrate stocks and gas")
+	check(trip.save_version == 4 and trip.inventory.amount("water") == 3 and trip.inventory.can_at("trunk").liters == 10,"Migrate stocks and gas")
 	var old: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://tests/fixtures/journey_v020.json"))
 	old.save_version = 2
 	old.found_items = {"poncho":1,"honey":2}
@@ -347,12 +372,17 @@ func _vehicle_tools() -> void:
 	var pump := bag.first("air_pump")
 	pump.durability = 1
 	trip.tire_pressure = 1.0
-	check(trip.perform_field_action("board","kit/inflate/0") and pump.durability == 0,"Wear pump")
+	var care := preload("res://scripts/items/vehicle_service.gd")
+	check(not trip.perform_field_action("board","kit/inflate/0") and care.wheel_offer(trip,pump,0).is_empty(),"No pump from a backpack")
+	check(bag.move(pump,"hand"),"Pick up pump")
+	check(not care.complete(trip,pump,care.wheel_offer(trip,pump,0)).is_empty() and pump.durability == 0,"Wear pump")
 	trip.tire_pressure = 1.0
-	check(not trip.perform_field_action("board","kit/inflate/0"),"Broken pump cannot inflate")
+	check(care.wheel_offer(trip,pump,0).get("verb","").is_empty(),"Broken pump cannot inflate")
 	check(trip.perform_field_action("workbench","kit/repair/%d"%pump.uid) and pump.durability == pump.def.durability,"Repair pump")
 	check(trip.item_animation == "repair","Repair gesture without servicing car")
-	check(trip.perform_field_action("board","kit/wash"),"Wash car")
+	var sponge := bag.first("sponge")
+	check(bag.move(pump,"pack") and bag.move(sponge,"hand"),"Put down the pump and take a sponge")
+	check(not care.complete(trip,sponge,care.wash_offer(trip,sponge,"")).is_empty(),"Wash car")
 	for id in ["sponge","wash_bucket"]:
 		var tool := bag.first(id)
 		check(tool.durability == tool.def.durability-1,"Wear "+id)
@@ -363,6 +393,7 @@ func _vehicle_tools() -> void:
 	check(trip.perform_field_action("backpack","kit/consume/%d"%bag.first("water").uid) and trip.item_animation=="drink","Water still uses bottle")
 
 func _siphon() -> void:
+	const Siphon := preload("res://scripts/items/siphon.gd")
 	var trip := Journey.new()
 	var address := "event:breakdown:107:tile/1/1/south"
 	trip.current_stop_id = address
@@ -375,11 +406,25 @@ func _siphon() -> void:
 	check(trip.inventory.add("hose"),"Get hose")
 	var hose := trip.inventory.first("hose")
 	var uses := hose.durability
+	check(not trip.perform_field_action("encounter",action) and not trip.field_actions("encounter").has(action),"No instant siphon via an encounter menu")
+	check(Siphon._offer(trip,can,address).get("verb","")=="","Cannot reach a packed hose")
+	check(trip.inventory.move(hose,"hand"),"Hold the hose in the other hand")
 	trip.set_meta("roadside_events",{address:trip.RoadLife.definition("diesel")})
-	check(not trip.perform_field_action("encounter",action),"No fuel in an empty vehicle")
+	check(Siphon.remaining(trip,address)==0,"No fuel in an empty vehicle")
 	trip.set_meta("roadside_events",{address:trip.RoadLife.definition("abandoned_van")})
-	check(trip.perform_field_action("encounter",action) and can.liters==5 and hose.durability==uses-1,"Salvage five litres from van")
-	check(not trip.perform_field_action("encounter",action),"Finite van supply")
+	can.fuel_type = "diesel"
+	check(Siphon._offer(trip,can,address).get("verb","")=="","Never mix diesel with petrol")
+	can.fuel_type = "petrol"
+	hose.durability = 0
+	check(Siphon._offer(trip,can,address).get("verb","")=="","A worn hose cannot siphon")
+	hose.durability = uses
+	var offer := Siphon._offer(trip,can,address)
+	check(offer.get("seconds",0)>5 and not Siphon.complete(trip,can,offer).is_empty() and can.liters==5 and hose.durability==uses-1,"Salvage five litres from van")
+	check(Siphon.complete(trip,can,offer).is_empty() and can.liters==5,"Finite van supply")
+	check(Siphon.remaining(trip,address)==0 and trip.gathered["hose:"+address]==true,"Previously claimed events remain empty")
+	var old := "rest:van:107:old:0"
+	trip.events_done[old] = "road/drain"
+	check(Siphon.remaining(trip,old)==0,"Do not recharge a legacy direct drain")
 
 func _fuel_and_climate() -> void:
 	var trip := Journey.new()

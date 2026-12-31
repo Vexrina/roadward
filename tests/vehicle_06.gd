@@ -66,6 +66,44 @@ func _wheel_saves() -> void:
 	restored.travel(1000)
 	check(restored.wheel_condition[0]==90 and restored.wheel_condition[1]>restored.wheel_condition[2] and restored.wheel_condition[2]>restored.wheel_condition[3],"Wheel load and pressure determine wear")
 
+func _trunk_visibility(car: Vehicle, trip: Journey) -> void:
+	var stock := Journey.new()
+	stock.new_game(false)
+	stock.vehicle_id = trip.vehicle_id
+	stock.inventory.enable_coop(true)
+	car.configure_trip(stock)
+	var view := car._cargo
+	var water := stock.inventory.first("water")
+	check(water and water.place=="trunk","Shared starting stock")
+	var revision := stock.inventory.revision
+	for passenger in [false,true]:
+		car.passenger_view = passenger
+		for opened in [false,true,false]:
+			car.trunk_open = opened
+			car._sync_payload()
+			check(not view._models[water].is_visible_in_tree(),"No luggage through a closed or moving lid")
+			for i in 5: car._update_camera(.1,false)
+			car._sync_payload()
+			check(view._models[water].is_visible_in_tree()==opened,"Luggage follows the lid in both views")
+			if passenger and "--screenshots" in OS.get_cmdline_user_args() and DisplayServer.get_name()!="headless":
+				var lens := Camera3D.new()
+				var sun := DirectionalLight3D.new()
+				root.add_child(lens)
+				root.add_child(sun)
+				sun.rotation = Vector3(-.72,.38,0)
+				lens.fov = 34.0
+				lens.global_position = car.to_global(Vector3(.56,2.12,4.19))
+				lens.look_at(car.to_global(Vector3(0,1.3,1.86)))
+				lens.make_current()
+				for f in 2: await RenderingServer.frame_post_draw
+				root.get_texture().get_image().save_png("user://trunk-%s-%s.png"%[trip.vehicle_id,"open" if opened else "closed"])
+				car._camera.make_current()
+				lens.free()
+				sun.free()
+	check(stock.inventory.revision==revision and water.place=="trunk","Visibility never edits the cargo")
+	car.passenger_view = false
+	car.configure_trip(trip)
+
 func _cargo_targets(car: Vehicle, trip: Journey) -> void:
 	check(car.toggle_foot(),"Exit to reach luggage")
 	car._update_camera(.1,false)
@@ -137,15 +175,29 @@ func _service_contacts(car: Vehicle) -> void:
 		var hub := wheel.to_global(Vector3(side*.14,0,0))
 		car._camera.look_at(hub)
 		check(car.aimed_service_part()==wheel,"Aim at hub %d"%index)
-		car.show_driver_action("wheel","kit/patch/%d"%index)
+		# The generic mechanic uses a wrench. A hand-held repair item has
+		# its own mesh and different contact point on the tyre sidewall.
+		car.show_driver_action("wheel")
 		for i in 10: car._update_camera(.1,false)
 		var socket: Vector3 = driver.tools.wrench.to_global(Vector3.UP*.13)
-		check(driver.service_wheel==index and socket.distance_to(hub)<.085,"Wrench on hub %d"%index)
+		check(driver.tools.wrench.visible and driver.service_wheel==index and socket.distance_to(hub)<.085,"Wrench on hub %d"%index)
+		car.show_driver_action("wheel","kit/patch/%d"%index)
+		for i in 10: car._update_camera(.1,false)
+		var patch: Node3D = driver.wheel_tool.model
+		check(is_instance_valid(patch) and patch.visible and patch.model_id=="tire_patch" and not driver.tools.wrench.visible,"Show only the patch %d"%index)
+		if not is_instance_valid(patch): continue
+		var normal := wheel.global_basis.x*side
+		var offset := patch.global_position-hub
+		var radius := offset.slide(normal).length()
+		check(driver.service_wheel==index and offset.dot(normal) >= 0.0 and offset.dot(normal)<.055 and patch.global_basis.y.dot(normal)>.96,"Flat patch against wheel %d"%index)
+		check(radius>car.config.wheel_radius*.60 and radius<car.config.wheel_radius*.94,"Patch on tyre outside rim %d"%index)
+		check(driver._joint(&"Hand_R").distance_to(patch.global_position)<.13 and driver.hand_centers[1].distance_to(driver.service_targets[1])<.025,"Physical patch grip %d"%index)
 	car._walk_pos *= 4
 	car._update_camera(.1,false)
 	car._camera.look_at(car._wheels[3].global_position)
 	check(not car.aimed_service_part() and driver._joint(&"UpperArm_R").distance_to(driver._joint(&"Hand_R"))<.58,"No remote reach or arm stretching")
 	car.reset_pose(0)
+	check(not is_instance_valid(driver.wheel_tool.model),"No hand prop after resetting the car")
 
 func _run() -> void:
 	_wheel_saves()
@@ -163,6 +215,7 @@ func _run() -> void:
 		check(car.config.id == id and car.config.has_bed==camper and car.config.has_stove==camper,"Vehicle implementation")
 		check(car._cargo.has_node("van")==camper and car._cargo.has_node("stove")==camper,"Sleeping and cooking triggers")
 		check(car._cargo.has_node("cargo_fridge")==camper and car._cargo.has_node("cargo_trunk"),"Fittings")
+		await _trunk_visibility(car,trip)
 		await _cargo_targets(car,trip)
 		if camper:
 			var model := car._shell.get_node("Camper")
@@ -252,12 +305,21 @@ func _run() -> void:
 	trip.tires = 40
 	trip.tire_pressure = 1.6
 	var water: int = trip.water
-	check(trip.perform_field_action("board","kit/wash") and trip.dirt==0 and trip.water==water-1,"Wash with sponge")
-	check(not trip.perform_field_action("board","kit/patch/4") and trip.inventory.first("tire_patch")!=null,"Invalid wheel consumes nothing")
-	check(trip.perform_field_action("board","kit/patch/1") and trip.wheel_condition==[40.0,65.0,40.0,40.0] and not trip.inventory.first("tire_patch"),"Patch left rear only")
-	check(trip.perform_field_action("board","kit/inflate/2") and trip.wheel_pressure==[1.6,1.6,2.2,1.6],"Inflate right front only")
-	check(not trip.perform_field_action("board","kit/inflate/2"),"Cannot pump twice")
-	check(trip.perform_field_action("board","kit/spare/3") and trip.wheel_condition==[40.0,65.0,40.0,100.0] and trip.wheel_pressure==[1.6,1.6,2.2,2.2] and not trip.inventory.first("spare_wheel"),"Replace right rear only")
+	var care := preload("res://scripts/items/vehicle_service.gd")
+	var sponge := trip.inventory.first("sponge")
+	var patch := trip.inventory.first("tire_patch")
+	var pump := trip.inventory.first("air_pump")
+	var spare := trip.inventory.first("spare_wheel")
+	check(not trip.perform_field_action("board","kit/wash") and trip.inventory.move(sponge,"hand"),"A sponge is used in person")
+	check(not care.complete(trip,sponge,care.wash_offer(trip,sponge,"")).is_empty() and trip.dirt==0 and trip.water==water-1,"Wash with sponge")
+	check(trip.inventory.move(sponge,"pack") and trip.inventory.move(patch,"hand"),"Take the patch")
+	check(care.complete(trip,patch,{"verb":"patch","wheel":4}).is_empty() and trip.inventory.first("tire_patch")!=null,"Invalid wheel consumes nothing")
+	check(not care.complete(trip,patch,care.wheel_offer(trip,patch,1)).is_empty() and trip.wheel_condition==[40.0,65.0,40.0,40.0] and not trip.inventory.first("tire_patch"),"Patch left rear only")
+	check(trip.inventory.move(pump,"hand"),"Hold the pump")
+	check(not care.complete(trip,pump,care.wheel_offer(trip,pump,2)).is_empty() and trip.wheel_pressure==[1.6,1.6,2.2,1.6],"Inflate right front only")
+	check(care.complete(trip,pump,{"verb":"inflate","wheel":2}).is_empty(),"Cannot pump twice")
+	check(trip.inventory.move(pump,"pack") and trip.inventory.move(spare,"hand"),"Take the spare off its rack")
+	check(not care.complete(trip,spare,care.wheel_offer(trip,spare,3)).is_empty() and trip.wheel_condition==[40.0,65.0,40.0,100.0] and trip.wheel_pressure==[1.6,1.6,2.2,2.2] and not trip.inventory.first("spare_wheel"),"Replace right rear only")
 	trip.act("service")
 	check(trip.tires==100 and trip.tire_pressure==car.config.tire_pressure_bar,"Full workshop service")
 	car.reset_pose(0)
@@ -287,7 +349,7 @@ func _run() -> void:
 		styles[album.style][album.mood] = true
 		trip.records.append(trip.RECORDS[index])
 	rack.sync(trip)
-	check(rack._mounted.size()==24 and styles.size()>=7,"One physical case per recording and all styles")
+	check(rack._mounted.size()==trip.RECORDS.size() and styles.size()>=7,"One physical case per recording and all styles")
 	for style in styles: check(styles[style].size()>=2,"Two moods for "+style)
 	rack.free()
 	car.free()

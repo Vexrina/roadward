@@ -11,6 +11,10 @@ func tap(code: Key) -> void:
 	send_key(code,true)
 	send_key(code,false)
 
+func journal_shows(fragment: String) -> bool:
+	var labels: Array = game.field_menu.entries.find_children("*","Label",true,false)
+	return labels.any(func(label: Label): return label.is_visible_in_tree() and label.text.contains(fragment))
+
 func radial_action(id: String) -> bool:
 	var available: Array = game.resolve_interaction().get("actions",[])
 	var index := available.find_custom(func(a): return a.id == id)
@@ -63,7 +67,7 @@ func scenario() -> void:
 	tap(KEY_TAB)
 	if not require(game.page=="field","TAB opens field menu"): return
 	game.field_menu.tab_buttons.journal.pressed.emit()
-	if not require(game.field_menu.entries.get_child(1).text.contains(record),"Errand in field journal"): return
+	if not require(journal_shows(record),"Errand in field journal"): return
 	game.field_menu.tab_buttons.map.pressed.emit()
 	if not require(is_instance_valid(game.field_menu.map_view),"Map from paper item"): return
 	await process_frame
@@ -104,7 +108,7 @@ func scenario() -> void:
 	if not require(game.body.find_child("JournalEntry",true,false).text.contains(record),"Journal restored after driving and reload"): return
 	tap(KEY_TAB)
 	game.field_menu.tab_buttons.journal.pressed.emit()
-	if not require(game.field_menu.entries.get_child(1).text.contains("полке"),"Field journal explains shelf access"): return
+	if not require(journal_shows("полке") and not journal_shows(record),"Field journal explains shelf access"): return
 	game.field_menu.tab_buttons.map.pressed.emit()
 	if not require(is_instance_valid(game.field_menu.map_view),"Map still accessible after reload"): return
 	await process_frame

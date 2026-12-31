@@ -47,7 +47,7 @@ func _steer() -> void:
 	control("rw_right",steer)
 	var cap := 10.0 if remaining<57 or arc<18 else 25.0
 	control("rw_gas",float(car.speed<cap))
-	control("rw_jump",float(car.speed>cap+1))
+	control("handbrake_toggle",float(car.speed>cap+1))
 
 func _row(stage: String, data: Array[float]) -> void:
 	if not require(not data.is_empty(),stage): return
@@ -112,12 +112,15 @@ func _measure(seconds: int, lap: int) -> void:
 		RenderingServer.force_draw()
 		await process_frame
 	print("Drive display=",DisplayServer.get_name()," size=",root.size," start=",car.position," seconds=",seconds)
+	print("Window position=",root.position," mode=",root.mode," cap=",Engine.max_fps)
+	var focused := 0
 	var start_distance: float = car.distance
 	var headlights: bool = car._lights[0].visible
 	var saw_dusk := false
 	var frames: Array[float] = []
 	var shifts: Array[float] = []
-	var trace := PackedVector2Array()
+	var trace := PackedVector3Array()
+	var stages := PackedVector3Array()
 	var record := "--trace" in OS.get_cmdline_user_args()
 	var warm := 0
 	var min_contacts := 4
@@ -145,8 +148,15 @@ func _measure(seconds: int, lap: int) -> void:
 			print("Headlights enabled=",headlights," d=",car.distance," hour=",game.journey.hour," frame_ms=",dt)
 		var stream: bool = busy or mounted or game.world.streaming()
 		frames.append(dt)
+		var active := root.has_focus()
+		if active: focused += 1
 		if stream: shifts.append(dt)
-		if record: trace.append(Vector2(car.distance,float(stream)))
+		if record:
+			trace.append(Vector3(car.distance,float(stream),float(active)))
+			# CPU wall-clock intervals, not a GPU timer. If no physics tick
+			# occurred, the next process frame ends the wait.
+			var resumed := physics_begin if physics_begin else now
+			stages.append(Vector3(post_draw-pre_draw,resumed-submitted,now-resumed)*.001)
 		min_contacts = mini(min_contacts,car.wheel_contacts)
 		if dt>33:
 			print("slow d=",car.distance," total=",dt," speed=",car.speed," streaming=",stream,
@@ -168,17 +178,19 @@ func _measure(seconds: int, lap: int) -> void:
 	RenderingServer.render_loop_enabled = true
 	physics_frame.disconnect(_steer)
 	game.world.chunk_ready.disconnect(_record)
-	for key in ["rw_left","rw_right","rw_gas","rw_jump"]: control(key,0)
+	for key in ["rw_left","rw_right","rw_gas","handbrake_toggle"]: control(key,0)
 	if record:
 		var path := "user://frames-%d-%d.csv" % [OS.get_process_id(),lap+1]
 		var file := FileAccess.open(path,FileAccess.WRITE)
 		if require(file!=null,"Trace CSV"):
-			file.store_line("metres,streaming,frame_ms")
+			file.store_line("metres,streaming,frame_ms,focused,draw_ms,wait_ms,physics_ms")
 			for i in frames.size():
-				file.store_line("%.2f,%d,%.3f"%[trace[i].x,int(trace[i].y),frames[i]])
+				file.store_line("%.2f,%d,%.3f,%d,%.3f,%.3f,%.3f"%[trace[i].x,int(trace[i].y),frames[i],
+					int(trace[i].z),stages[i].x,stages[i].y,stages[i].z])
 			file.close()
 			print("Trace CSV ",ProjectSettings.globalize_path(path))
 	_row("frame",frames)
+	print("Focused frames=",focused,"/",frames.size())
 	if seconds>=15: _row("stream frame",shifts)
 	print("Main queue peak_ms=",game.world.stream_peak_usec*.001," over_budget=",game.world.stream_over_budget)
 	print("Drive metres=",car.distance," contacts=",min_contacts," chunks=",chunks," cpu_ms=",cpu_peak*.001," junction_ms=",junction_peak*.001)

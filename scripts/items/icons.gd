@@ -25,6 +25,44 @@ const PINS := [
 	"M14,39 L9,21 Q10,18 14,21 L17,26 L15,9 Q18,5 20,9 L22,21 Q24,16 27,21 Q30,16 32,22 L35,11 Q39,8 39,14 L36,33 L30,39 Z M22,21 L23,27 L31,27"
 ]
 static var _cache := {}
+## White outlines are tinted by the interaction wheel. Coordinates match
+## the 24 x 24 view box of the existing action assets.
+const ACTIONS := {
+	"door":["Дверь","M3 19V10L9 4H21V19ZM3 11H21M15 14H18M11 4V11"],
+	"window":["Стекло","M3 19V9L8 4H21V19ZM3 14L21 8M9 10V4M6 7L9 4L12 7"],
+	"hood":["Капот","M2 17V12H15L18 6H22M2 17H5M11 17H22M3 4L15 12M2 14H5 M11 17A3 3 0 1 1 5 17A3 3 0 1 1 11 17"],
+	"trunk":["Багажник","M2 8H7L11 12H21V17H19M2 17H12M11 12L19 4H22M18 17A3 3 0 1 1 12 17A3 3 0 1 1 18 17"],
+	"fuel_cap":["Лючок бака","M3 21H15M5 21V4H13V21M5 10H13M13 13C20 11 14 19 19 19Q21 19 21 16V9L17 5M21 12L18 10V7"],
+	"lights":["Фары","M9 5Q4 4 2 9V15Q4 20 9 19Q13 12 9 5ZM14 8L21 5M14 12L21 9M14 16L21 13M13 20L20 17"],
+	"auto_lights":["Автосвет","M9 5Q4 4 2 9V15Q4 20 9 19Q13 12 9 5ZM13 18L17 6L21 18M15 14H20"],
+	"wipers":["Дворники","M2 7Q12 1 22 7L18 17Q12 15 6 17ZM12 20L18 11M14 6L16 9M9 7L10 9"],
+	"handbrake":["Ручник","M5 4Q-1 12 5 20M19 4Q25 12 19 20M19 12A7 7 0 1 1 5 12A7 7 0 1 1 19 12M10 16V8H13C17 8 17 13 13 13H10"],
+	"accessory":["Аксессуары","M3 13V20H21V13M6 10V4H18V10M9 7H15M8 16H8.2M12 16H16"],
+	"ignition":["Зажигание","M13 8A5 5 0 1 1 3 8A5 5 0 1 1 13 8M12 12L21 21M15 15L18 12M18 18L21 15"],
+	"start":["Завести","M7 4L20 12L7 20Z"],
+	"stop":["Заглушить","M12 2V12M6 5C-3 13 7 24 15 21Q26 15 18 5"],
+	"radio":["Магнитола","M3 8H21V20H3ZM3 8L18 3M12 14A3 3 0 1 1 6 14A3 3 0 1 1 12 14M15 12H18M15 16H18"],
+	"stereo":["Записи","M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12M14 12A2 2 0 1 1 10 12A2 2 0 1 1 14 12M7 12Q7 8 11 7M13 17Q17 16 17 12"],
+	"next_track":["Вперёд","M5 5L16 12L5 19ZM19 5V19"],
+	"prev_track":["Назад","M19 5L8 12L19 19ZM5 5V19"],
+	"tray":["Лоток","M3 17H21V21H3ZM5 13L12 4L19 13Z"],
+	"pat":["Погладить","M12 21C-8 9 7 -1 12 7C17 -1 32 9 12 21Z"],
+	"feed":["Покормить","M3 12H21L18 19H6ZM6 12Q4 6 9 7Q12 1 16 7Q20 5 19 12"],
+	"water":["Напоить","M12 2C10 7 5 10 5 14C5 23 19 23 19 14Q19 10 12 2ZM9 14Q9 17 12 17"],
+	"call":["Ко мне","M4 13H12L21 7V18L12 15H4ZM8 15C2 24 -1 13 4 13M8 8L6 4M12 8L13 3"],
+	"whistle":["Позвать","M4 13H12L21 7V18L12 15H4ZM8 15C2 24 -1 13 4 13M8 8L6 4M12 8L13 3"],
+	"wait":["Ждать","M5 3H19M5 21H19M7 3C7 16 17 8 17 21M17 3C17 16 7 8 7 21"],
+	"search":["Искать","M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10M15 15L21 21"],
+	"board":["В машину","M3 16V10L6 5H18L21 10V16ZM3 10H21M6 13H8M16 13H18M5 16V19M19 16V19"],
+	"sit":["Сидеть","M4 19H20M12 3V15L7 10M12 15L17 10"],
+	"fetch":["Апорт","M6 17L4 14Q-1 15 3 10Q6 6 8 10L17 5Q19 0 22 5Q24 10 20 10L11 16Q10 22 6 17Z"],
+	"bowl":["В миску","M3 14H21L17 20H7ZM12 3Q6 11 12 11Q18 11 12 3Z"],
+	"portion":["Корм","M3 14H21L17 20H7ZM7 9H8M12 5H13M15 10H16"],
+	"feeder":["Автопоилка","M3 14H13V20H5ZM12 12L8 7V3H20V7L17 12V20H13M8 7H20"]
+}
+
+static func action(key: String) -> Texture2D:
+	return _texture("action_"+key,'<path transform="scale(2)" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="%s"/>' % ACTIONS[key][1])
 
 static func _texture(key: String, svg: String) -> Texture2D:
 	if not _cache.has(key):
@@ -54,6 +92,15 @@ static func record(index: int) -> Texture2D:
 	return _texture("disc%d"%i,'<rect x="1" y="1" width="46" height="46" rx="4" fill="%s"/><circle cx="%d" cy="17" r="11" fill="#edc378"/><path d="M1 38 L%d 12 L34 36 L47 22 V47 H1 Z" fill="#364844"/>' % [COLORS[i%6],13+i%21,8+i%17]+skyline)
 
 const ITEM_SHAPES := {
+	"sponge":"M7 16Q4 6 16 9H34Q44 8 41 18L38 25Q44 38 35 39H12Q3 39 9 26ZM15 16H16M28 20H29M17 29H18M32 32H33",
+	"rod":"M6 42L30 11Q36 4 41 10V33Q41 40 34 36L35 33M13 30L18 34M21 27A4 4 0 1 1 13 27A4 4 0 1 1 21 27",
+	"hose":"M34 28Q33 40 23 39C5 39 5 10 23 9C44 8 43 33 25 33C11 33 15 15 25 16C34 17 30 28 24 26L39 42M36 42L42 36",
+	"bread":"M8 32L27 10C36 1 47 14 40 22L20 41Q5 48 8 32ZM15 24L21 30M21 17L27 23M28 11L34 17",
+	"thermos":"M14 7H32V41H14ZM14 13H32M14 34H32M33 18H39V30H33",
+	"fish":"M7 11L16 20Q30 6 43 24Q30 42 16 28L7 36ZM32 15Q26 23 32 33M36 23H37",
+	"egg":"M24 7C15 7 9 25 11 32C15 45 34 45 37 32Q39 10 24 7ZM17 25L19 19",
+	"meals":"M6 24H42Q38 41 24 40Q10 41 6 24ZM15 18Q10 14 15 9M24 18Q20 14 24 9M33 18Q28 14 33 9",
+	"cassette":"M5 10H43V38H5ZM11 17H37V29H11ZM15 38L17 33H31L33 38M17 22V24M31 22V24",
 	"food":"M11,13 Q24,5 37,13 V35 Q24,43 11,35 Z M11,13 Q24,21 37,13 M11,32 Q24,37 37,32 M20,24 H28",
 	"ingredient":"M9,36 Q9,12 39,8 Q37,39 9,36 Z M7,42 L31,18 M22,27 L21,19",
 	"drink":"M19,6 H29 V15 L34,20 V41 H14 V20 L19,15 Z M19,11 H29 M14,24 H34 M14,34 H34",
@@ -65,6 +112,14 @@ const ITEM_SHAPES := {
 	"container":"M9,14 H19 V7 H37 V14 H40 V41 H8 V14 Z M16,20 L32,35 M16,35 L32,20",
 	"music":"M40,24 A16,16 0 1,1 8,24 A16,16 0 1,1 40,24 M28,24 A4,4 0 1,1 20,24 A4,4 0 1,1 28,24"
 }
+static func for_stack(stack) -> Texture2D:
+	var key: String = stack.id.get_slice("@",0)
+	if stack.insulated: key = "thermos"
+	if key in ITEM_SHAPES: return item(key)
+	if "dish" in stack.def.tags: return item("meals")
+	if key == "disc": return record(stack.id.get_slice("@",1).to_int())
+	return item(stack.def.group)
+
 static func item(group: String) -> Texture2D:
 	var path: String = ITEM_SHAPES.get(group,ITEM_SHAPES.keepsake)
 	return _texture("item_"+group,'<path d="%s" fill="none" stroke="#f8dfa7" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/>'%path)

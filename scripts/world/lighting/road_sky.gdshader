@@ -1,6 +1,6 @@
 ﻿shader_type sky;
 
-uniform sampler2D cloud_noise : repeat_enable, filter_linear;
+uniform sampler2D cloud_noise : repeat_enable, filter_linear_mipmap;
 uniform vec4 zenith : source_color;
 uniform vec4 horizon : source_color;
 uniform vec4 sunlight : source_color;
@@ -32,7 +32,7 @@ float hash_cell(vec3 p) {
 void sky() {
 	vec3 ray = EYEDIR;
 	float h = max(0.0, ray.y);
-	vec3 color = mix(horizon.rgb, zenith.rgb, sqrt(smoothstep(-0.02, 0.86, h)));
+	vec3 color = mix(horizon.rgb, zenith.rgb, sqrt(smoothstep(0.0, 0.86, h)));
 	float solar = max(0.0, dot(ray, solar_direction));
 	color += sunlight.rgb * smoothstep(-0.04, 0.02, solar_direction.y)
 		* (0.25 * pow(solar, 14.0) + 0.60 * pow(solar, 230.0)
@@ -66,7 +66,10 @@ void sky() {
 		vec2 uv = plane * 0.32 + wind_offset;
 		float shape = texture(cloud_noise, uv).r;
 		if (detail > 0) {
-			shape += (texture(cloud_noise, plane * 0.864 + detail_offset + 0.34).r - 0.5) * 0.18;
+			vec2 detail_uv = plane * 0.864 + detail_offset + 0.34;
+			float footprint = length(fwidth(detail_uv) * vec2(textureSize(cloud_noise, 0)));
+			float amount = smoothstep(0.035, 0.20, h) * (1.0 - smoothstep(1.0, 4.0, footprint));
+			shape += (texture(cloud_noise, detail_uv).r - 0.5) * (0.18 * amount);
 		}
 		float edge = 0.59 - 0.19 * overcast - 0.28 * front;
 		float cloud = smoothstep(edge, edge + 0.07, shape) * smoothstep(0.0, 0.042, h);
@@ -83,8 +86,10 @@ void sky() {
 		float curtain = rain_amount * (0.32 + 0.68 * facing) * (1.0 - smoothstep(0.03, 0.20, h));
 		color = mix(color, cloud_base.rgb * 0.70, curtain * 0.52);
 		color += distant_flash * facing * cloud * vec3(0.44, 0.49, 0.60);
+		// The bottom of a thunderhead must meet the same haze as the ground.
+		color = mix(horizon.rgb, color, smoothstep(0.0, 0.065, h));
 	} else {
-		color = mix(horizon.rgb, cloud_base.rgb*0.52, smoothstep(0.0, 0.32, -ray.y));
+		color = horizon.rgb * (1.0 - 0.48 * smoothstep(0.15, 0.57, -ray.y));
 	}
 	COLOR = color;
 }

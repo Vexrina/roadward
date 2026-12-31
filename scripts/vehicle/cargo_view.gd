@@ -5,6 +5,7 @@ const Cabinet = preload("res://scenes/vehicle/cabinet.tscn")
 const Parts = preload("res://scripts/station/loot_prop.gd")
 var markers: Array[StaticBody3D] = []
 var cargo := Node3D.new()
+var trunk := Node3D.new()
 var held := Node3D.new()
 var ghost: Node3D
 var carried_can: Node3D
@@ -16,11 +17,14 @@ var _inventory
 var _models := {}
 var _racks := {}
 var _revision := -1
+var _trunk_count := 0
 var _walking := false
 var _open := false
 
 func _ready() -> void:
 	add_child(cargo)
+	trunk.hide()
+	cargo.add_child(trunk)
 
 func configure(config: Resource, camera: Camera3D) -> void:
 	if not held.is_inside_tree(): camera.add_child(held)
@@ -74,7 +78,10 @@ func _target(point: Vector3, kind: String) -> void:
 	add_child(body)
 	markers.append(body)
 
-func display(inventory, walking: bool, camera: Camera3D, trunk_open: bool) -> void:
+func display(inventory, walking: bool, camera: Camera3D, trunk_open: bool, lid_clear := true) -> void:
+	# Cargo targets are immediately usable. Show the tray contents only
+	# when the visible lid has finished moving out of the way.
+	trunk.visible = trunk_open and lid_clear
 	if _walking != walking or _open != trunk_open:
 		for marker in markers:
 			var active := walking and (marker.name != &"cargo_trunk" or trunk_open)
@@ -88,12 +95,13 @@ func display(inventory, walking: bool, camera: Camera3D, trunk_open: bool) -> vo
 		_update_items()
 	if ghost:
 		ghost.visible = false
-		if not walking: return
+		if not walking or not _models[_hand].visible: return
 		var forward := -camera.global_basis.z
 		var best := cos(deg_to_rad(20))
 		for marker in markers:
 			if not marker.collision_layer: continue
 			var place := String(marker.name).trim_prefix("cargo_")
+			if place=="trunk" and not trunk.visible: continue
 			if not _config.cargo_points.has(place): continue
 			var offset := marker.global_position-camera.global_position
 			var alignment := offset.normalized().dot(forward)
@@ -101,7 +109,26 @@ func display(inventory, walking: bool, camera: Camera3D, trunk_open: bool) -> vo
 			if not inventory.fits(_hand,place): continue
 			best = alignment
 			ghost.transform = inventory.cargo_transform(_hand,place)
+			if place=="trunk" and _config.trunk_shelf_y>0:
+				_place_on_shelf(ghost,_trunk_count)
 			ghost.visible = true
+
+func _place_on_shelf(model: Node3D, index: int) -> void:
+	# Loot origins vary, from a bottle's centre to the foot of a pack.
+	# Cache the distance to the base for the moving placement preview too.
+	if not model.has_meta("shelf_offset"):
+		var offset := 0.0
+		for part in model.get_children():
+			if part is MeshInstance3D and part.name!=&"CargoBelt":
+				var bounds: AABB = part.transform*part.get_aabb()
+				offset = maxf(offset,-bounds.position.y)
+		model.set_meta("shelf_offset",offset)
+	# Fill from the centre out, then use the second row behind the first.
+	const COLUMNS := [0.0,.27,-.27,.51,-.51]
+	var row := floori(float(index)/COLUMNS.size())
+	model.position.x += COLUMNS[index%COLUMNS.size()]
+	model.position.z -= .04 + .25*(row%2)
+	model.position.y = _config.trunk_shelf_y + model.get_meta("shelf_offset") + floori(row*.5)*.16
 
 func _update_items() -> void:
 	var previous := _models
@@ -117,7 +144,7 @@ func _update_items() -> void:
 		var hand: bool = stack.place == "hand"
 		if not hand and not _config.cargo_points.has(stack.place): continue
 		if not stack.def.scene: continue
-		var parent := held if hand else cargo
+		var parent := held if hand else trunk if stack.place=="trunk" else cargo
 		var model: Node3D = previous.get(stack)
 		if model:
 			previous.erase(stack)
@@ -141,11 +168,16 @@ func _update_items() -> void:
 			continue
 		model.transform = _inventory.cargo_transform(stack,stack.place)
 		if stack.id == "bicycle": _racks[stack.place].show()
-		model.position += stack.offset
 		if stack.canister() and stack.place == "trunk":
 			cargo_can = model
-			model.position.y += .14
-		model.position += Vector3((index%3)*.18, floori(index/3.0)*.16,0)
+		if stack.place=="trunk" and _config.trunk_shelf_y>0:
+			_place_on_shelf(model,index)
+			model.position += Vector3(stack.offset.x,maxf(0,stack.offset.y),stack.offset.z)
+		else:
+			model.position += stack.offset
+			if stack.canister() and stack.place=="trunk": model.position.y += .14
+			model.position += Vector3((index%3)*.18, floori(index/3.0)*.16,0)
+	_trunk_count = counts.get("trunk",0)
 	for removed in previous.values(): removed.free()
 	if _hand == previous_hand: return
 	if ghost: ghost.free()

@@ -1,0 +1,21 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/recipe.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+ingredients = {"food": 1, "water": 1}
+utensil = "pan"
+chop = true
+minutes = 14
+steps = PackedStringArray("place", "chop", "load", "heat", "pour", "stir", "wait", "serve")
+step_data = {
+"place": {"station": "table", "label": "Поставить сковороду на стол"},
+"chop": {"station": "table", "label": "Нарезать мясо из банки"},
+"load": {"station": "table", "label": "Переложить мясо в сковороду"},
+"heat": {"station": "fire", "label": "Обжарить мясо на углях"},
+"pour": {"station": "fire", "label": "Подлить воды для соуса"},
+"stir": {"station": "fire", "label": "Помешивать соус"},
+"wait": {"station": "fire", "label": "Дождаться густого соуса"},
+"serve": {"station": "fire", "label": "Подать жаркое"}
+}

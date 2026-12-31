@@ -2,8 +2,14 @@ extends RefCounted
 
 const Stable := preload("res://scripts/world/stable_hash.gd")
 const Regions := preload("res://scripts/world/region_sampler.gd")
+const RestStops := preload("res://scripts/world/rest_stops.gd")
 
 const LEGACY_STATIONS := ["Заправка", "Лагерь", "Смотровая", "Рыбацкий домик", "Гараж"]
+const POST_TITLES := {
+	"Заправка":"Дорожная колонка", "Гараж":"Шиномонтаж", "Кафе":"Чайная будка",
+	"Лагерь":"Кострище", "Ферма":"Фермерский лоток", "Смотровая":"Видовая скамья",
+	"Рыбацкий домик":"Рыбацкий навес", "Метеопост":"Флюгер", "Дом дорожника":"Будка обходчика"
+}
 const LAYOUT_SCALE := 10.0
 const FORK := 450.0
 const CAMP := 1150.0
@@ -24,9 +30,12 @@ var endpoints := {}
 var nodes := {}
 var adjacency := {}
 var stops := {}
+var turnouts := {} # address -> the two connection arcs and the gravel route between them
 var legacy_stations := {}
+var compact_posts := false
 var edge_stops := {}
 var _stop_edges := {}
+var _placed := {}
 var _cells := {}
 var _bounds := {}
 var _strip_width := {}
@@ -47,10 +56,22 @@ func _init(world_seed: int, regions := 1, unbounded := false) -> void:
 		var offset := camp_offset if id == "camp" else main_offset
 		var handle := Vector3(0,0,(CAMP-FORK)/3)
 		var fork_handle := Vector3(offset*0.43,0,-handle.z)
-		if id == "camp": fork_handle = Vector3(offset*0.9,0,-70)
+		if id == "camp":
+			fork_handle = Vector3(offset*0.9,0,-70)
+			handle.z = 105.0
 		curve.add_point(Vector3(0,0,-FORK),Vector3.ZERO,fork_handle)
+		# Preserve the camp's save address and its original centre. The longer
+		# path meanders around the clearing before returning to the highway.
+		var bend := Vector3(0,0,135)
+		if id == "camp":
+			curve.add_point(Vector3(offset+165,0,-CAMP+335),bend,-bend)
+			curve.add_point(Vector3(offset,0,-CAMP+70),Vector3.BACK*95,Vector3.FORWARD*23)
+			handle.z = 23.0
 		curve.add_point(Vector3(offset,0,-CAMP),handle,-handle)
-		curve.add_point(Vector3(0,0,-JOIN),Vector3(fork_handle.x,0,handle.z))
+		if id == "camp":
+			curve.add_point(Vector3(offset,0,-CAMP-70),Vector3.BACK*23,Vector3.FORWARD*95)
+			curve.add_point(Vector3(offset+165,0,-CAMP-335),bend,-bend)
+		curve.add_point(Vector3(0,0,-JOIN),Vector3(fork_handle.x,0,-fork_handle.z))
 		_register(id,"fork","join",curve)
 	_stop("camp:%d:0" % world_seed,"camp",Vector3(camp_offset+6,0,-CAMP))
 	_add("trunk/1","join","main/2",Vector3(0,0,-JOIN),Vector3(0,0,-2500))
@@ -84,9 +105,105 @@ func _build_district(first: int) -> void:
 	_region(layout,first)
 	_link_district(first)
 	_outer_roads(first)
+	_detour(first)
+	_complete_highway(first)
 	for next in [first,first+12]:
 		if _districts.has(next) and _districts.has(next-12):
 			_join_districts(next)
+
+# The last stretch of a district formerly had no choice for up to 10 km.
+# A longer return loop on the valley side closes that gap without moving
+# either the highway stations or the existing dead-end weather post.
+func _detour(first: int) -> void:
+	var a := "main/%d" % (first+8)
+	var b := "main/%d" % (first+10)
+	var start: Vector3 = nodes[a]
+	var end: Vector3 = nodes[b]
+	var axis := end-start
+	var flank := signf(nodes["valley/%d" % (first+8)].x-start.x)
+	var normal := axis.normalized().cross(Vector3.UP)*flank
+	var side := normal*axis.length()*.45
+	var curve := Curve3D.new()
+	curve.add_point(start,Vector3.ZERO,axis*.12+side*.56)
+	curve.add_point(start.lerp(end,.5)+side,-axis*.23,axis*.23)
+	curve.add_point(end,-axis*.12+side*.56)
+	_register("detour/%d" % first,a,b,curve)
+
+# Two junctions per 10 km on the actual odometer, including a window
+# straddling a district boundary. Grid Z distance understates winding roads.
+# Keep the old edges and arc addresses intact so existing trips stay valid.
+func _complete_highway(first: int) -> void:
+	var distances := PackedFloat64Array([0.0])
+	for j in 12:
+		var edge := "trunk/%d"%(first+j)
+		if not curves.has(edge): return # outside the finite world
+		distances.append(distances[-1]+curves[edge].get_baked_length())
+	for attempt in 11:
+		var forks := [0]
+		for j in range(1,12):
+			if adjacency["main/%d"%(first+j)].size()>=3: forks.append(j)
+		forks.append(12) # the next ridge road starts here
+		var lo := 0
+		var hi := 0
+		if distances[forks[1]]>5000.0:
+			hi = forks[1]
+		elif distances[12]-distances[forks[-2]]>5000.0:
+			lo = forks[-2]
+			hi = 12
+		else:
+			for j in range(2,forks.size()):
+				if distances[forks[j]]-distances[forks[j-2]]>10000.0:
+					lo = forks[j-2]
+					hi = forks[j]
+					break
+		if hi==0: break
+		# Prefer two new exits, near the middle of this gap. Don't touch
+		# either district boundary, which may have been built in any order.
+		var pick := -1
+		var best := INF
+		for j in range(maxi(1,lo),mini(hi,11)):
+			if j in forks and j+1 in forks: continue
+			var cost := absf((distances[j]+distances[j+1])-(distances[lo]+distances[hi]))
+			if j in forks or j+1 in forks: cost += 20000.0
+			if cost<best:
+				best = cost
+				pick = j
+		if pick<0: break
+		_scenic_loop(first,pick)
+
+func _scenic_loop(first: int, offset: int) -> void:
+	var id := "detour/%d/%d"%[first,offset]
+	var a := "main/%d"%(first+offset)
+	var b := "main/%d"%(first+offset+1)
+	var start: Vector3 = nodes[a]
+	var end: Vector3 = nodes[b]
+	var axis := end-start
+	var normal := axis.cross(Vector3.UP)
+	# Take the side with more room at the junctions. A nearby creek loop,
+	# the ridge and the market all count as obstacles, not extra turnouts.
+	var selected: Curve3D
+	var best := -INF
+	for flank in [-1,1]:
+		var side := normal*(.43*float(flank))
+		var curve := Curve3D.new()
+		curve.add_point(start,Vector3.ZERO,axis*.12+side*.56)
+		curve.add_point(start.lerp(end,.5)+side,-axis*.23,axis*.23)
+		curve.add_point(end,-axis*.12+side*.56)
+		_space_exit(id,a,curve,true)
+		_space_exit(id,b,curve,false)
+		curve.bake_interval = 8.0
+		var room := INF
+		for node: String in [a,b]:
+			var endpoint := 0.0 if node==a else curve.get_baked_length()
+			for neighbour: String in adjacency[node]:
+				var road: Curve3D = curves[neighbour]
+				for t in [.10,.25,.5]:
+					var p := curve.sample_baked(absf(endpoint-curve.get_baked_length()*t))
+					room = minf(room,p.distance_squared_to(road.get_closest_point(p)))
+		if room>best:
+			best = room
+			selected = curve
+	_register(id,a,b,selected)
 
 func _outer_roads(first: int) -> void:
 	var rng := RandomNumberGenerator.new()
@@ -229,6 +346,11 @@ static func _highway_node(i: float, world_seed: int) -> Vector3:
 	return Vector3(sweep*(85 if world_seed%2 else -85)+uplands,0,-m)*LAYOUT_SCALE
 
 func ensure_edge(id: String) -> bool:
+	if not _ensure_edge(id): return false
+	_place_stops(id)
+	return true
+
+func _ensure_edge(id: String) -> bool:
 	if curves.has(id): return true
 	var parts := id.split("/")
 	if parts.size()==4 and parts[0]=="tile" and parts[1].is_valid_int() and parts[2].is_valid_int():
@@ -265,7 +387,15 @@ func _region(layout: Dictionary, first: int) -> void:
 			_register("road/%d" % n,previous,junction,turn)
 		else:
 			_add("road/%d" % n,previous,junction,origin,next)
-		if i == loop_turn or i == dead_turn:
+		origin = next
+		previous = junction
+	_stop("lodge:%d:%d" % [seed_value,first+9],"road/%d" % (first+9),origin+Vector3(side*5,0,-2))
+	# Lay out the ridge first so only the spur bends away at a tight exit.
+	for i: int in [loop_turn,dead_turn]:
+		var n := first+i
+		var junction := "ridge/%d" % (n+1)
+		if nodes.has(junction):
+			var next: Vector3 = nodes[junction]
 			var spur := next + Vector3(side*650,0,480 if i == dead_turn else -CELL)
 			var spur_node := "spur/%d" % n
 			var edge := "shelter/%d" % n
@@ -282,15 +412,54 @@ func _region(layout: Dictionary, first: int) -> void:
 				_add("loop/%d" % first,spur_node,"main/%d" % (n+3),spur,highway_node(n+3))
 			else:
 				_stop("lookout:%d:%d" % [seed_value,n],edge,spur+Vector3(side*4.8,0,0))
-		origin = next
-		previous = junction
-	_stop("lodge:%d:%d" % [seed_value,first+9],"road/%d" % (first+9),origin+Vector3(side*5,0,-2))
 
 func _stop(id: String, edge: String, point: Vector3) -> void:
 	if not curves.has(edge): return
+	if stops.has(id): return
 	stops[id] = point
 	_stop_edges[id] = edge
-	edge_stops[edge] = [id]
+	if not edge_stops.has(edge): edge_stops[edge] = []
+	edge_stops[edge].append(id)
+
+# Only bake approached roads. The graph of distant districts is also used
+# for map coverage and must stay lightweight until it is actually explored.
+func _place_stops(edge: String) -> void:
+	if _placed.has(edge): return
+	_placed[edge] = true
+	# The valley bypass can border a connector from the next district.
+	if edge.begins_with("detour/"):
+		var next := edge.get_slice("/",1).to_int()+12
+		if not _districts.has(next): _build_district(next)
+	RestStops.populate(self,edge)
+
+# Subdividing a saved road into new edge IDs would invalidate old arc metres.
+# Instead a lay-by is a short return loop between two arcs of that same road.
+# Its geometry is shared by the road signs, navigation and parking renderer.
+func _turnout(id: String) -> void:
+	var edge := stop_edge(id)
+	var road: Curve3D = curves[edge]
+	var center: Vector3 = stops[id]
+	var arc := road.get_closest_offset(center)
+	var base := road.sample_baked(arc)
+	var out := base.direction_to(center)
+	var parking := center-out*6.4
+	var forward := road.sample_baked(arc-1).direction_to(road.sample_baked(arc+1))
+	var span := base.distance_to(parking)*.95
+	var path := PackedVector3Array()
+	var lengths := [0.0,0.0]
+	for side: int in [-1,1]:
+		var fork := road.sample_baked(arc+span*side)
+		var bay := parking+forward*3.1*side
+		var a := fork.lerp(bay,.56)
+		var b := bay+forward*span*.39*side
+		for i in 13:
+			var t := float(i)/12 if side<0 else 1.0-float(i)/12
+			var point := fork.bezier_interpolate(a,b,bay,t)
+			if i>0: lengths[0 if side<0 else 1] += path[-1].distance_to(point)
+			path.append(point)
+		if side<0: path.append(parking)
+	turnouts[id] = {"entry":arc-span,"exit":arc+span,"path":path,"parking":parking,
+		"inbound":lengths[0]+3.1,"outbound":lengths[1]+3.1}
 
 func _add_encounter(edge: String) -> void:
 	if not curves.has(edge): return
@@ -389,11 +558,23 @@ static func station_kind(world_seed: int, route: int, number: int, legacy: Dicti
 func station_name(route: int, number: int) -> String:
 	return station_kind(seed_value,route,number,legacy_stations)
 
+# Character and parcel destinations are permanent addresses, even when a
+# through road only needs a small staffed kiosk between full service yards.
+func compact_station(route: int, number: int) -> bool:
+	return compact_posts and number>5 and number%5!=0 and not legacy_stations.has("%d/%d" % [route,number])
+
+func station_title(route: int, number: int) -> String:
+	var kind := station_name(route,number)
+	return POST_TITLES.get(kind,kind) if compact_station(route,number) else kind
+
 func stop_name(id: String) -> String:
 	if id.begins_with("station:") and station_position(id).is_finite():
 		var pair := id.get_slice(":",2).split("/")
-		return station_name(pair[0].to_int(),pair[1].to_int())
+		return station_title(pair[0].to_int(),pair[1].to_int())
 	if id.begins_with("event:"): return ENCOUNTERS.get(id.get_slice(":",1),"")
+	if id.begins_with("rest:"):
+		var definition = RestStops.event(id)
+		return definition.title if definition else ""
 	match id.get_slice(":",0):
 		"camp": return "Лагерь радистки"
 		"lookout": return "Метеопост"
@@ -404,7 +585,9 @@ func edge_name(id: String) -> String:
 	if id.begins_with("tile/"): return "Межпоселковая дорога"
 	if id.begins_with("upland/"): return "Нагорная дорога"
 	if edge_stops.has(id) and id not in ["station/farm","station/valley"]:
-		return stop_name(edge_stops[id][0])
+		var stop: String = edge_stops[id][0]
+		if not stop.begins_with("rest:"): return stop_name(stop)
+	if id.begins_with("detour/"): return "Лесная петля" if id.get_slice_count("/")>2 else "Объезд по долине"
 	if id.begins_with("road/"): return "Дорога по гребню"
 	if id.begins_with("south/"): return "Старая почтовая дорога"
 	if id.begins_with("mill/"): return "Мельничная дорога"
@@ -415,6 +598,79 @@ func edge_name(id: String) -> String:
 	if id == "station/farm" or id == "farm/ridge": return "Фермерская дорога"
 	if id.begins_with("loop/") or id.begins_with("shelter/"): return "Кольцо к трассе"
 	return "Трасса"
+
+func road_class(edge: String) -> String:
+	var type := edge.get_slice("/",0)
+	if type in ["approach","main","trunk"]: return "highway"
+	if type in ["road","upland","shelter"]: return "serpentine"
+	if type in ["detour","camp","loop","district"]: return "forest"
+	return "country"
+
+func branch_info(edge: String, from_node: String, route := 0) -> Dictionary:
+	if not curves.has(edge) or not from_node in endpoints[edge]: return {}
+	_place_stops(edge)
+	var road: Curve3D = curves[edge]
+	var forward: bool = endpoints[edge][0] == from_node
+	var next: String = endpoints[edge][1 if forward else 0]
+	var length := road.get_baked_length()
+	var metres := length
+	var destination := ""
+	var kind := road_class(edge)
+	var reward: String = {"highway":"топливо и еда","country":"провизия","forest":"истории","serpentine":"запчасти"}[kind]
+	var hint := reward
+	var encounters := 0
+	var lay_bys := 0
+	for stop: String in edge_stops.get(edge,[]):
+		if stop.begins_with("event:"): encounters += 1
+		elif stop.begins_with("rest:"): lay_bys += 1
+		var at := road.get_closest_offset(stops[stop])
+		var distance := at if forward else length-at
+		if turnouts.has(stop):
+			var spur: Dictionary = turnouts[stop]
+			distance = spur.entry+spur.inbound if forward else length-spur.exit+spur.outbound
+		if distance>metres or distance<14: continue
+		metres = distance
+		destination = stop
+	if destination.is_empty() and kind=="highway":
+		# Follow the highway to an actual stop, past a merge or odd-numbered marker.
+		var section := 0
+		if next=="join" and forward:
+			metres += curves["trunk/1"].get_baked_length()
+			section = 2
+		elif next=="fork" and not forward:
+			metres += curves["approach"].get_baked_length()
+		elif next.begins_with("main/"):
+			section = next.get_slice("/",1).to_int()
+			if section%2:
+				var road_id := "trunk/%d" % (section if forward else section-1)
+				if curves.has(road_id):
+					metres += curves[road_id].get_baked_length()
+					section += 1 if forward else -1
+		if next.begins_with("main/") or (forward and next=="join") or (not forward and next=="fork") or next=="station":
+			destination = "station:%d:%d/%d" % [seed_value,route,section>>1]
+	var compact := false
+	if destination.begins_with("station:"):
+		var number := destination.get_slice("/",1).to_int()
+		compact = compact_station(route,number)
+		var services := {"Заправка":"топливо","Гараж":"ремонт","Метеопост":"прогноз","Лагерь":"костёр",
+			"Кафе":"горячая еда","Ферма":"провизия","Рыбацкий домик":"рыба","Смотровая":"панорама","Дом дорожника":"ночлег"}
+		hint = services.get(station_name(route,number),"почта")
+		reward = hint
+	elif destination.begins_with("rest:"):
+		hint = RestStops.event(destination).hint
+		reward = hint
+	elif destination.begins_with("camp:"): hint = "костёр"
+	elif destination.begins_with("lodge:"): hint = "ночлег"
+	elif destination.begins_with("lookout:"): hint = "тупик"
+	elif edge.begins_with("loop/"): hint = "к трассе"
+	elif destination.is_empty(): hint = "перекрёсток"
+	var name := stop_name(destination) if not destination.is_empty() else edge_name(edge)
+	return {"class":kind,"meters":metres,"length":length,"destination":destination,"name":name,
+		"services":"many" if kind=="highway" and not compact else ("few" if not destination.is_empty() else "none"),
+		"events":encounters,"lay_bys":lay_bys,
+		"risk":"mountain" if kind=="serpentine" else ("forest" if kind=="forest" else "open"),
+		"reward":reward,"hint":hint,"loop":edge=="camp" or edge.begins_with("detour/") or edge.begins_with("loop/"),
+		"dead_end":adjacency[next].size()==1}
 
 func _add(id: String, a: String, b: String, start: Vector3, end: Vector3) -> void:
 	var curve := Curve3D.new()
@@ -445,15 +701,87 @@ func _add(id: String, a: String, b: String, start: Vector3, end: Vector3) -> voi
 		curve.add_point(end,-handle*(1-t))
 		_register(id,a,b,curve)
 		return
-	# Branch away beyond the station forecourt so its pumps stay accessible.
-	var departure := Vector3(0,0,handle.z) if a=="station" else handle
+	var departure := handle
+	if a=="station" and id.begins_with("station/"):
+		var side := signf(delta.x)
+		curve.add_point(start,Vector3.ZERO,Vector3(side*16,0,-18))
+		curve.add_point(Vector3(side*36,0,-55),Vector3(-side*4,0,15),Vector3(side*70,0,-262.5))
+		curve.add_point(end,-handle)
+		_register(id,a,b,curve)
+		return
+	elif a=="station":
+		departure = Vector3(0,0,handle.z)
 	curve.add_point(start,Vector3.ZERO,departure)
 	curve.add_point(end,-handle)
 	_register(id,a,b,curve)
 
+# An infinite tile may be generated from either end. Give through lanes
+# fixed compass bearings at shared nodes, independent of generation order.
+func _grid_exit(id: String, node: String, start: bool, delta: Vector3) -> Vector3:
+	var forward := 1.0 if start else -1.0
+	var lane := id.get_file()
+	if node=="south":
+		if id=="south/station": return Vector3.FORWARD
+		if id in ["south/mill","south/orchard"]: return Vector3(signf(delta.x),0,-1)
+	if node.begins_with("village/") or node=="south":
+		match lane:
+			"east": return Vector3.RIGHT*forward
+			"south": return Vector3.BACK*forward
+			"pass": return Vector3(1,0,1)*forward
+			"town": return Vector3(-signf(nodes[node].x),0,-1)
+			"gate": return Vector3(-signf(node.get_slice("/",1).to_float()),0,0)
+	if node.begins_with("upland/") and node.get_file().begins_with("settlement"):
+		var side := signf(node.get_slice("/",2).to_float())
+		if lane.begins_with("link"): return Vector3.FORWARD*forward
+		if lane.begins_with("county"): return Vector3.RIGHT*side*forward
+		if lane=="gate": return Vector3.RIGHT*side
+		if lane=="diagonal": return Vector3(side,0,-1)*forward
+	return Vector3.ZERO
+
+# Preserve the main road, turn a new branch toward the nearest free bearing.
+# Extra separation absorbs the first few metres of cubic curvature.
+func _space_exit(id: String, node: String, curve: Curve3D, start: bool) -> void:
+	var i := 0 if start else curve.point_count-1
+	var delta := curve.get_point_position(1 if start else i-1)-curve.get_point_position(i)
+	var handle := curve.get_point_out(i) if start else curve.get_point_in(i)
+	var direction := _grid_exit(id,node,start,delta)
+	if direction.is_zero_approx():
+		if not adjacency.has(node): return
+		var tangent := handle.normalized() if not handle.is_zero_approx() else delta.normalized()
+		var bearings := []
+		const GAP := deg_to_rad(42.0)
+		var clear := true
+		for road: String in adjacency[node]:
+			var other: Curve3D = curves[road]
+			var tip := other.point_count-1
+			var out := other.get_point_out(0) if endpoints[road][0]==node else other.get_point_in(tip)
+			if out.is_zero_approx(): continue
+			var bearing := tangent.signed_angle_to(out,Vector3.UP)
+			if absf(bearing)<deg_to_rad(36.8): clear = false
+			bearings.append(bearing)
+		if clear: return
+		var shift := INF
+		for bearing: float in bearings:
+			for sign_value in [-1,1]:
+				var turn := wrapf(bearing+GAP*sign_value,-PI,PI)
+				if absf(turn)>=absf(shift): continue
+				var free := true
+				for angle: float in bearings:
+					if absf(angle_difference(turn,angle))<GAP-.00001:
+						free = false
+						break
+				if free: shift = turn
+		if not is_finite(shift): return
+		direction = tangent.rotated(Vector3.UP,shift)
+	var length := clampf(handle.length(),minf(150.0,delta.length()*.26),delta.length()*.4)
+	if start: curve.set_point_out(i,direction.normalized()*length)
+	else: curve.set_point_in(i,direction.normalized()*length)
+
 func _register(id: String, a: String, b: String, curve: Curve3D) -> void:
 	nodes[a] = curve.get_point_position(0)
 	nodes[b] = curve.get_point_position(curve.point_count-1)
+	_space_exit(id,a,curve,true)
+	_space_exit(id,b,curve,false)
 	if not endless:
 		for i in curve.point_count:
 			var p := curve.get_point_position(i)
@@ -514,6 +842,7 @@ func local_edges(point: Vector3, radius: float, expand := true) -> Array:
 	for id: String in candidates:
 		var box: Rect2 = _bounds[id]
 		if xy.distance_squared_to(xy.clamp(box.position,box.end)) <= radius*radius:
+			if expand: _place_stops(id)
 			result.append(id)
 	return result
 

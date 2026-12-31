@@ -97,8 +97,15 @@ const ICONS := {
 	"compass":preload("res://assets/actions/compass.svg"),
 	"cook":preload("res://assets/actions/cook.svg"),
 }
+const Symbols := preload("res://scripts/items/icons.gd")
 
 func _icon(id: String) -> Texture2D:
+	if id.begins_with("vehicle/") or id.begins_with("trail/pet/"):
+		var key := id.get_slice("/",1 if id.begins_with("vehicle/") else 2)
+		if Symbols.ACTIONS.has(key): return Symbols.action(key)
+	if id == "trail/cook": return ICONS.cook
+	if id == "stereo": return Symbols.action("stereo")
+	if id.begins_with("transfer/"): return ICONS.take
 	if id.begins_with("kit/"): id = id.get_slice("/",1)
 	match id.get_slice("/",0):
 		"sleep","rest": return ICONS.moon
@@ -129,6 +136,17 @@ const SHORT := {
 func _short(item: Dictionary) -> String:
 	var id := str(item.id).get_slice("/",0)
 	var label := str(item.label).get_slice(" · ",0)
+	if id == "vehicle":
+		var part := str(item.id).get_slice("/",1)
+		if part == "keep_open": return tr("Не закрывать")
+		if part == "door":
+			return tr(["Водитель","Спереди","Сзади слева","Сзади справа"][clampi(str(item.id).get_slice("/",2).to_int(),0,3)])
+		if Symbols.ACTIONS.has(part): return tr(Symbols.ACTIONS[part][0])
+	if id == "stereo": return tr("Записи")
+	if id == "trail":
+		if item.id=="trail/cook": return tr("Готовить")
+		var verb := str(item.id).get_slice("/",2)
+		if Symbols.ACTIONS.has(verb): return tr(Symbols.ACTIONS[verb][0])
 	if SHORT.has(id): label = tr(SHORT[id])
 	elif id=="radio": label = label.get_slice(" ",0)
 	elif label.length()>12 and label.contains(" "):

@@ -5,11 +5,22 @@ const ASPHALT := Color("#d3c7ac")
 const DIRT := Color("#9e967b")
 const HOME := Color("#89cbbc")
 const CAR := Color("#ffca78")
+const TASK := Color("#ff9972")
+const SIGNAL := Color("#ffd55a")
+const North := preload("res://scripts/story/northern_route.gd")
 const INK := Color("#263a36")
+const CLASSES := {"highway":"Шоссе","country":"Просёлок","forest":"Лесная колея","serpentine":"Серпантин"}
+const SERVICES := {"many":"много","few":"мало","none":"нет"}
+const RISK := {"open":"открытая местность","forest":"лес","mountain":"горы"}
 
 var graph: RefCounted
 var prival := false
 var _waybill := false
+var _north := {}
+var _north_hash := -1
+var _route_task := {}
+var _task_paths: Array[PackedVector2Array] = []
+var _task_target := Vector3.INF
 const POST_ROUTE := ["approach","main","trunk/1"]
 var branch := 0
 var destination := -1
@@ -47,6 +58,47 @@ func set_waybill(active: bool) -> void:
 	if _waybill==active: return
 	_waybill = active
 	queue_redraw()
+
+func set_north(journey) -> void:
+	var mark: int = journey.north.hash()
+	if mark==_north_hash: return
+	_north_hash = mark
+	_north = journey.north.duplicate(true)
+	queue_redraw()
+
+func _north_route(id: String) -> bool:
+	if _north.is_empty() or _north.phase=="waybill" or not id.begins_with("trunk/"): return false
+	var section := id.get_slice("/",1).to_int()
+	return section>=2 and section<2*North.station(North.lit_count(_north))
+
+func _north_label(index: int) -> String:
+	var number := North.station(index)
+	if number==North.Book.BEACON: return tr("Северный Фонарь · №%d")%number
+	return tr("№%d · %s")%[number,tr(North.Book.SIGNALS[index].person)]
+
+func _draw_north(area: Rect2, labels: Array[Rect2]) -> void:
+	if _north.is_empty() or _north.phase=="waybill": return
+	var lit := North.lit_count(_north)
+	for i in range(lit,-1,-1):
+		var number := North.station(i)
+		var pos: Vector3 = graph.highway_node(number*2)
+		var pin := _screen(pos,area)
+		var sheet := area.grow(-13)
+		var current: bool = i==_north.pages.size() and _north.phase!="after"
+		var on: bool = i<lit or (number==North.Book.BEACON and _north.ending in ["keeper","relay"])
+		var label := _north_label(i)
+		if not sheet.has_point(pin):
+			if not current: continue
+			var offset := pin-sheet.get_center()
+			pin = sheet.get_center()+offset/maxf(absf(offset.x)/maxf(1,sheet.size.x*.5),absf(offset.y)/maxf(1,sheet.size.y*.5))
+			_arrow(pin,offset.normalized(),10,SIGNAL)
+			label += tr(" · %.1f км")%(_car.distance_to(pos)/1000.)
+		else:
+			draw_circle(pin,9,INK,true,-1,true)
+			draw_circle(pin,7,SIGNAL,false,2,true)
+			if on: draw_circle(pin,4,SIGNAL,true,-1,true)
+			if current: draw_arc(pin,12,0,TAU,32,PAPER,2,true)
+		_place_label(label,pin,area,labels)
 
 func set_paper(explored_edges: Dictionary) -> void:
 	if not _paper:
@@ -95,7 +147,11 @@ func _navigation_caption() -> String:
 func _ready() -> void:
 	clip_contents = true
 
-func set_route(roads: RefCounted, car: Vector3, heading: float, edge_id: String, visits: Dictionary, camp_known: bool) -> void:
+func set_route(roads: RefCounted, car: Vector3, heading: float, edge_id: String, visits: Dictionary, camp_known: bool, route_task := {}) -> void:
+	if graph != roads or _route_task != route_task:
+		_route_task = route_task.duplicate(true)
+		_trace_task(roads)
+		queue_redraw()
 	var expanding := not _pending_tiles.is_empty() or not _pending_districts.is_empty()
 	var rebuild: bool = graph != roads or (_graph_size != roads.curves.size() and not expanding)
 	var visits_hash := visits.hash()
@@ -134,6 +190,64 @@ func set_route(roads: RefCounted, car: Vector3, heading: float, edge_id: String,
 				_cost.clear()
 				_settled.clear()
 				_trace_route_home()
+
+# Keep the actual start and end arcs. Two stops on the same road often share
+# only a short part of it, and some commissions run against the stored direction.
+func _trace_task(roads: RefCounted) -> void:
+	_task_paths.clear()
+	_task_target = Vector3.INF
+	if not _route_task.has("target"): return
+	for index in _route_task.route.size():
+		var leg: Array = _route_task.route[index]
+		if not roads.ensure_edge(leg[0]):
+			_task_paths.clear()
+			return
+		var curve: Curve3D = roads.curves[leg[0]]
+		var steps := clampi(ceili(absf(leg[1]-leg[2])/22.0),2,1024)
+		var path := PackedVector2Array()
+		if index==0 and roads.turnouts.has(_route_task.origin):
+			_connect_bay(path,roads.turnouts[_route_task.origin],leg[1],true)
+		for i in range(steps+1):
+			var pt := curve.sample_baked(lerpf(leg[1],leg[2],float(i)/steps))
+			path.append(Vector2(pt.x,pt.z))
+		if index==_route_task.route.size()-1 and roads.turnouts.has(_route_task.target):
+			_connect_bay(path,roads.turnouts[_route_task.target],leg[2],false)
+		_task_paths.append(path)
+	_task_target = roads.stops.get(_route_task.target,roads.station_position(_route_task.target))
+
+func _connect_bay(path: PackedVector2Array, spur: Dictionary, arc: float, leaving: bool) -> void:
+	var gravel: PackedVector3Array = spur.path
+	var gate := 0 if absf(arc-spur.entry)<absf(arc-spur.exit) else gravel.size()-1
+	var bay := gravel.size()>>1
+	var a := bay if leaving else gate
+	var b := gate if leaving else bay
+	var step := 1 if b>a else -1
+	for i in range(a,b+step,step):
+		var point := gravel[i]
+		path.append(Vector2(point.x,point.z))
+
+func _draw_task(area: Rect2, labels: Array[Rect2]) -> void:
+	if _task_paths.is_empty() or not _task_target.is_finite(): return
+	var origin := _screen(Vector3.ZERO,area)
+	var projection := Transform2D(0.0,origin).scaled_local(Vector2.ONE*_scale)
+	for path in _task_paths:
+		var line := projection*path
+		draw_polyline(line,INK,5,true)
+		draw_polyline(line,TASK,3,true)
+		var mid := floori(line.size()*.5)
+		if area.grow(-8).has_point(line[mid]) and line[0].distance_to(line[-1])>24:
+			_arrow(line[mid],line[mid].direction_to(line[mid+1]),6,TASK)
+	var goal := _screen(_task_target,area)
+	var visible_area := area.grow(-10)
+	if visible_area.has_point(goal):
+		draw_circle(goal,8,TASK,true,-1,true)
+		draw_circle(goal,4,INK,true,-1,true)
+	else:
+		var offset := goal-area.get_center()
+		var half := visible_area.size/2
+		goal = area.get_center()+offset/maxf(absf(offset.x)/maxf(half.x,1),absf(offset.y)/maxf(half.y,1))
+		_arrow(goal,offset.normalized(),8,TASK)
+	_place_label(tr("Цель · %s") % tr(_route_task.place),goal,area,labels)
 
 func _trace_route_home() -> void:
 	_route_home.clear()
@@ -183,6 +297,34 @@ func _trace_route_home() -> void:
 		var pair: Array = graph.endpoints[road]
 		node_id = pair[1] if pair[0] == node_id else pair[0]
 		_route_home[road] = node_id
+
+func _get_tooltip(at: Vector2) -> String:
+	var area := Rect2(0,0,size.x,size.y-42)
+	if not graph or not area.has_point(at): return ""
+	if not _north.is_empty() and _north.phase!="waybill":
+		for i in North.lit_count(_north)+1:
+			if at.distance_to(_screen(graph.highway_node(2*North.station(i)),area))<13:
+				if i<_north.pages.size(): return North.memory(_north,i)
+				return _north_label(i)+"\n"+North.instruction(_north)
+	var map_point := _pan+(at-area.get_center())/_scale
+	var point := Vector3(_car.x+map_point.x,0,_car.z+map_point.y)
+	var distance := 9.0/_scale
+	var road := ""
+	for id: String in graph.local_edges(point,distance,false):
+		if not shows_road(id): continue
+		var curve: Curve3D = graph.curves[id]
+		var gap := point.distance_to(curve.get_closest_point(point))
+		if gap<distance:
+			distance = gap
+			road = id
+	if road.is_empty(): return ""
+	var nodes: Array = graph.endpoints[road]
+	var near: String = nodes[0] if _car.distance_to(graph.nodes[nodes[0]])<_car.distance_to(graph.nodes[nodes[1]]) else nodes[1]
+	var info: Dictionary = graph.branch_info(road,near,branch)
+	var direction := tr("тупик") if info.dead_end else (tr("кольцо") if info.loop else tr(RISK[info.risk]))
+	return tr("%s · %s · Сервисы — %s\n%s · %.1f км · %s\nНа участке %.1f км · событий %d · стоянок %d") % [
+		tr(CLASSES[info["class"]]),direction,tr(SERVICES[info.services]),
+		tr(info.name),info.meters/1000.0,tr(info.hint),info.length/1000.0,info.events,info.lay_bys]
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
@@ -258,7 +400,8 @@ func _draw() -> void:
 	var built := 0
 	for road: String in graph._bounds:
 		if not bounds.intersects(graph._bounds[road],true): continue
-		var postal := _waybill and road in POST_ROUTE
+		var signal_road := _north_route(road)
+		var postal := (_waybill and road in POST_ROUTE) or signal_road
 		var route_only := not shows_road(road)
 		if route_only and not postal and not _route_home.has(road): continue
 		var curve: Curve3D = graph.curves[road]
@@ -277,7 +420,7 @@ func _draw() -> void:
 		var points: PackedVector2Array = Transform2D(0.0,_screen(Vector3.ZERO,area))*_road_paths[road]
 		var count := points.size()-1
 		if postal:
-			draw_polyline(points,CAR,3,true)
+			draw_polyline(points,SIGNAL if signal_road else CAR,3,true)
 		elif route_only:
 			for i in range(0,count,2): draw_line(points[i],points[i+1],HOME,2,true)
 		else:
@@ -295,12 +438,18 @@ func _draw() -> void:
 				junctions[node_id] = graph.nodes[node_id]
 		for id: String in graph.edge_stops.get(road, []):
 			if _navigation != "marks" or _visits.has(id): places.append(id)
+			if _scale>.13 and graph.turnouts.has(id):
+				var spur := PackedVector2Array()
+				for pt: Vector3 in graph.turnouts[id].path: spur.append(_screen(pt,area))
+				draw_polyline(spur,DIRT,2,true)
 	if _drawing_paths: set_process(true)
 	for point: Vector3 in junctions.values():
 		var marker := _screen(point, area)
 		if area.grow(-4).has_point(marker):
 			draw_circle(marker, 6 if _navigation == "junctions" else 4, CAR if _navigation == "junctions" else PAPER, true, -1, true)
 	var labels: Array[Rect2] = []
+	_draw_north(area,labels)
+	_draw_task(area,labels)
 	if _waybill:
 		var desk := _screen(graph.highway_node(2),area)
 		if area.grow(-6).has_point(desk):
@@ -316,6 +465,7 @@ func _draw() -> void:
 	for id: String in _visits:
 		if id.begins_with("station:"): places.append(id)
 	for id in places:
+		if id == _route_task.get("target",""): continue
 		var place: Vector3 = graph.station_position(id) if id.begins_with("station:") else graph.stops[id]
 		if not place.is_finite(): continue
 		var camp: bool = graph.stop_edge(id) == "camp"
@@ -353,12 +503,17 @@ func _draw() -> void:
 	var caption: String = tr(graph.edge_name(_edge)) if graph.curves.has(_edge) else ""
 	if not _navigation.is_empty():
 		caption = _navigation_caption() + " · " + caption
-	if _waybill:
+	if _route_task.has("target"):
+		caption += tr(" · Поручение: %s, %.2f км") % [tr(_route_task.place), _route_task.meters / 1000.0]
+	elif _waybill:
 		caption += tr(" · Северная почта, 2,50 км")
+	elif not _north.is_empty():
+		caption += tr(" · Огней %d/6")%North.lit_count(_north)
+		if _north.phase!="after": caption += " · "+_north_label(_north.pages.size())
 	elif destination >= 0:
-		caption += tr(" · Поручение: %s, %.2f км") % [tr(graph.station_name(branch,destination)), destination * preload("res://scripts/journey/journey.gd").STOP / 1000.0]
+		caption += tr(" · Поручение: %s, %.2f км") % [tr(graph.station_title(branch,destination)), destination * preload("res://scripts/journey/journey.gd").STOP / 1000.0]
 	draw_string(ThemeDB.fallback_font, Vector2(8, area.end.y + 16), caption, HORIZONTAL_ALIGNMENT_LEFT, size.x - 16, 14, PAPER)
-	var help := tr("Колесо — масштаб · перетащите карту")
+	var help := tr("Колесо — масштаб · наведите на дорогу для справки")
 	if _camp_known: help += tr(" · стрелки к лагерю")
 	draw_string(ThemeDB.fallback_font, Vector2(8, area.end.y + 35), help, HORIZONTAL_ALIGNMENT_LEFT, size.x - 16, 13, HOME)
 

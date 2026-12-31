@@ -1,6 +1,7 @@
 [gd_resource type="Resource" script_class="VehicleConfig" format=3 uid="uid://b6png7l1vlpu3"]
 
 [ext_resource type="Script" uid="uid://b6sx8g2p10pr0" path="res://scripts/vehicle/vehicle_config.gd" id="1"]
+[ext_resource type="PackedScene" path="res://assets/vehicle/wagon.glb" id="2"]
 
 [sub_resource type="Curve" id="Torque"]
 _data = [Vector2(0, 0.94), 0.0, 0.0, 0, 0, Vector2(0.52, 1), 0.0, 0.0, 0, 0, Vector2(1, 0.67), 0.0, 0.0, 0, 0]
@@ -9,3 +10,9 @@ point_count = 3
 [resource]
 script = ExtResource("1")
 torque_curve = SubResource("Torque")
+body_model = ExtResource("2")
+frame_path = NodePath("Frame")
+hood_path = NodePath("Frame/Hood")
+hatch_angle = -1.49
+left_headlamp = Vector3(-0.669, 0.895, -2.189)
+trunk_shelf_y = 1.203

@@ -27,7 +27,13 @@ Godot 4.7.2 .NET, Windows, OpenGL 3.3 Compatibility. Новая поездка �
 
 ## Шаг 7. Водитель
 
-[Исходник Blender](../art/driver/driver.blend) · [Игровой GLB](../assets/driver/driver.glb) · [Сцена Godot](../scenes/driver/driver.tscn) · [Контроллер поз и IK](../scripts/driver/driver.gd).
+Локальный исходник `art/blender/driver/driver.blend` · [Игровой GLB](../assets/driver/driver.glb) · [Сцена Godot](../scenes/driver/driver.tscn) · [Контроллер поз и IK](../scripts/driver/driver.gd).
+
+В полном клоне проекта исходная версия водителя осталась в истории Git по адресу `3bc22e4:art/driver/driver.blend`. При необходимости её можно восстановить из корня проекта. Команда создаёт файл только при его отсутствии. Последующие ручные правки храните в отдельной копии.
+
+```powershell
+python -c "from pathlib import Path; import subprocess; p=Path('art/blender/driver/driver.blend'); p.parent.mkdir(parents=True,exist_ok=True); data=subprocess.check_output(['git','show','3bc22e4:art/driver/driver.blend']); p.open('xb').write(data)"
+```
 
 В модели 17 костей и 2636 треугольников. Голова сохраняет тень при взгляде от первого лица. Для импорта проверен чистый проект с одним GLB и отключённым импортёром Blender. Установленный на проверочном ПК Blender использовался при создании исходника.
 

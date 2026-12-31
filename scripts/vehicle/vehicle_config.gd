@@ -7,25 +7,34 @@ extends Resource
 @export var center_of_mass_height := 0.48
 @export var hull_size := Vector3(1.86, 1.12, 4.1)
 @export var wheel_radius := 0.39
+# With a zero track, the left and right suspension probes share each axle.
 @export var track_m := 1.88
-@export var wheelbase_m := 2.6
+@export var wheelbase_m := 2.7
 @export var suspension_travel := 0.30
 @export var spring_n_per_m := 31000.0
 @export var damping_ns_per_m := 4200.0
 @export var anti_roll_n_per_m := 14500.0
 @export var dry_grip := 1.0
 @export var dirt_grip := 0.57
-@export var max_steer_low := 34.0
-@export var max_steer_high := 9.0
-@export var steer_speed_ref := 28.0
+@export var steering_curve: Curve = preload("res://scripts/vehicle/steering_curve.tres")
+@export var max_steer_low := 36.0
+@export var cornering_g := 1.46
 @export var steer_rate := 3.5
 @export var front_brake_n := 6700.0
 @export var rear_brake_n := 4350.0
 @export var engine_force_n := 5650.0
 @export var torque_curve: Curve
 @export_enum("front", "rear", "all") var drive := "rear"
-@export var gear_ratios := PackedFloat32Array([3.8, 2.2, 1.51, 1.18, 1.0])
-@export var final_drive := 4.7
+@export_enum("manual", "automatic") var transmission_type := "manual"
+@export var gear_ratios := PackedFloat32Array([17.0, 11.0, 8.0, 6.4, 5.4])
+@export var reverse_ratio := 16.0
+@export var final_drive := 1.0
+@export var idle_rpm := 900.0
+@export var redline_rpm := 6000.0
+@export var upshift_rpm := 4800.0
+@export var downshift_rpm := 2000.0
+@export var shift_time_s := .3
+@export_range(0, 1) var torque_cut_during_shift := .6
 @export var top_speed_mps := 32.0
 @export var rolling_resistance := .35
 @export var air_resistance := .00085
@@ -42,9 +51,9 @@ extends Resource
 @export_group("Cabin")
 @export var driver_seat := Vector3(-.44, .14, .047)
 @export var passenger_seats := PackedVector3Array([Vector3(.44,.14,.047),Vector3(-.43,.14,1.04),Vector3(.43,.14,1.04)])
-@export var driver_eye := Vector3(-.44, 1.59, -.10)
-@export var steering_wheel := Vector3(-.44,1.19,-.465)
-@export var steering_grip := Vector3(.152,.065,.015)
+@export var driver_eye := Vector3(-.44, 1.63, -.04)
+@export var steering_wheel := Vector3(-.44,1.15,-.465)
+@export var steering_grip := Vector3(.152,0,.012)
 @export var gear_lever := Vector3(0,1.09,-.34)
 @export var left_mirror := Vector3(-1.03,1.19,-.83)
 @export var chase_offset := Vector3(0,2.38,7.45)
@@ -60,6 +69,8 @@ extends Resource
 
 @export_group("Body")
 @export var body_model: PackedScene
+## An imported frame supplies its own wheels, interior and articulated panels.
+@export var frame_path: NodePath
 @export var hood_path := NodePath("Hood")
 @export var hatch_path := NodePath("Hatch")
 @export var tray_path := NodePath("CargoTray")
@@ -77,6 +88,8 @@ extends Resource
 @export var dirt_zones := PackedStringArray(["Body", "Bumper", "Door"])
 
 @export_group("Storage")
+## Raised shelf in body coordinates. Leave at zero for legacy cargo anchors.
+@export var trunk_shelf_y := 0.0
 @export var cargo_points := {
 	"trunk":Vector3(0,1.23,1.89), "cabin":Vector3(.51,1.02,.92), "roof":Vector3(.58,2.03,.7),
 	"rear":Vector3(-.64,.92,2.17), "side":Vector3(-1.08,.82,.8),
@@ -91,6 +104,8 @@ extends Resource
 
 static var _models := {}
 
+# Only assembled vehicles live here. The other handling profiles in
+# handling/ share the physics tests but are not selectable body models.
 static func available() -> Dictionary:
 	if not _models.is_empty(): return _models
 	const DIRECTORY := "res://scripts/vehicle/"
@@ -111,3 +126,11 @@ func fuel_rate(speed_mps: float, cargo_kg: float) -> float:
 	var aerodynamic := .24*pow(absf(speed_mps)/top_speed_mps,2)
 	var load_factor := maxf(0.0,cargo_kg)/mass_kg
 	return liters_per_100km / (1000.0*tank_liters) * (1.0 + aerodynamic + load_factor)
+
+func revs_in_gear(speed: float, gear: int) -> float:
+	if gear == 0 or gear > gear_ratios.size(): return 0.0
+	var ratio := gear_ratios[gear-1] if gear > 0 else reverse_ratio
+	return absf(speed)*60.0*ratio*final_drive/(TAU*wheel_radius)
+
+func steering_limit(speed: float) -> float:
+	return deg_to_rad(steering_curve.sample_baked(absf(speed))*max_steer_low/36.0)

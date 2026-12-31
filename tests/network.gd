@@ -49,6 +49,7 @@ func _test() -> void:
 	host.start_host()
 	host.journey.route_seed = 107
 	host.journey.legacy_stations = {"0/4":true}
+	host.journey.compact_posts = false
 	host.begin()
 	var rain_edge: String = host.world.graph.legacy_edge(Vector3(0,0,-9200),"main")
 	var road: Curve3D = host.world.graph.curves[rain_edge]
@@ -82,7 +83,7 @@ func _test() -> void:
 	await _expect(func(): return host.multiplayer.get_peers().size() == 3, "Host did not admit three passengers")
 	for guest in clients:
 		await _expect(func(): return guest.passenger and guest.remote_actions.has("drink"), "Missing initial authoritative snapshot")
-		if not await _expect(func(): return guest.world.graph.station_name(0,4)=="Гараж" and guest.world.graph.station_name(0,7)==host.world.graph.station_name(0,7),"Passenger sees migrated and regional stations"): return
+		if not await _expect(func(): return not guest.journey.compact_posts and guest.world.graph.station_name(0,4)=="Гараж" and guest.world.graph.station_name(0,7)==host.world.graph.station_name(0,7),"Passenger sees migrated and regional stations"): return
 		if not await _expect(func(): return wet_snapshot_matches(host,guest), "Late passenger rain mismatch"): return
 		if not await _expect(func(): return wheels_match(host,guest), "Initial per-wheel state"): return
 		if not await _expect(func(): return guest.journey.dirt==64 and guest.journey.mud==28,"Host mud and dust"): return
@@ -154,8 +155,22 @@ func _test() -> void:
 	host.journey.pet_energy = 0.0
 	if not await _expect(func(): return clients.all(func(c): return not c.car._pet_model.visible and not c.car.remote_driver.has("pet_pose")),"Removing companion clears network pose"): return
 	clients[0].show_page("inventory")
-	clients[0].take_action("drink")
-	if not await _expect(func(): return host.journey.hydration > 99 and host.journey.water == 2, "Passenger action did not reach host"): return
+	var drinker = clients[0]
+	var bottle: int = drinker.journey.inventory.first("water").uid
+	drinker.request_action.rpc_id(1,"backpack","drink",drinker.journey.inventory.revision)
+	await create_timer(.15).timeout
+	if not await _expect(func(): return host.journey.hydration < 56 and host.journey.water==3,"Reject instant drink without bottle",0): return
+	drinker.take_action("kit/move/%d/hand"%bottle)
+	if not await _expect(func(): return drinker.journey.inventory.in_hand()!=null and drinker.journey.inventory.in_hand().uid==bottle,"Claim shared bottle"): return
+	drinker.show_page("")
+	var trigger := InputEventJoypadMotion.new()
+	trigger.axis = JOY_AXIS_TRIGGER_RIGHT
+	trigger.axis_value = 1.0
+	drinker._input(trigger)
+	if not await _expect(func(): return host.journey.hydration > 99 and drinker.journey.water==2,"Passenger drinks from hand"): return
+	drinker.show_page("inventory")
+	drinker.take_action("kit/move/%d/trunk"%bottle)
+	if not await _expect(func(): return host.journey.water==2, "Return unused bottles to shared stock"): return
 	for guest in clients:
 		if not await _expect(func(): return (not guest.remote_actions.has("drink") and guest.journey.water == 2
 				and guest.journey.hydration > 99), "Host action did not propagate to all passengers"): return
@@ -174,6 +189,13 @@ func _test() -> void:
 				and guest.journey.water == 2 and guest.world.last_weather == host.world.last_weather),
 				"Sleep result reaches all passengers"): return
 	print("Host cabin sleep ",duration," h, three passengers day ",host.journey.game_day()+1," hour ",host.journey.hour)
+	# Convoys now depart with a waybill, map and notebook. Simulate an
+	# unequipped stop before checking the host's grip on shared equipment.
+	if not await _expect(func(): return host.journey.paper_map and clients.all(func(c): return c.journey.paper_map and c.journey.north.get("phase")=="waybill"),"Initial convoy shares its map and waybill"): return
+	host.journey.paper_map = false
+	host.journey.notebook_location = "missing"
+	host.send_details()
+	if not await _expect(func(): return clients.all(func(c): return not c.journey.paper_map and c.journey.notebook_location=="missing"),"Remove initial equipment for the access check"): return
 	# Use the passenger input path and let the host authorize the shelf action.
 	host.journey.perform_field_action("noticeboard","take_notebook")
 	var rider: Node = clients[1]

@@ -1,0 +1,16 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/items/item_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/items/rod.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"rod"
+label_key = "ITEM_ROD"
+label = "Складная удочка"
+group = "tool"
+mass_kg = 0.39
+value = 3
+durability = 25
+tags = PackedStringArray("fishing")
+scene = ExtResource("2")

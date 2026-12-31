@@ -1,0 +1,29 @@
+[gd_resource type="Resource" script_class="VehicleConfig" format=3]
+
+[ext_resource type="Script" path="res://scripts/vehicle/vehicle_config.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = "motorcycle"
+title = "Мотоцикл"
+mass_kg = 200.0
+center_of_mass_height = 0.53
+hull_size = Vector3(0.75, 1.08, 2.1)
+wheel_radius = 0.32
+wheelbase_m = 1.46
+track_m = 0.0
+tire_width = 0.13
+suspension_travel = 0.22
+spring_n_per_m = 5600.0
+damping_ns_per_m = 660.0
+anti_roll_n_per_m = 0.0
+max_steer_low = 45.0
+cornering_g = 2.26
+steer_rate = 5.2
+front_brake_n = 1260.0
+rear_brake_n = 540.0
+engine_force_n = 1180.0
+gear_ratios = PackedFloat32Array(14.0, 9.0, 6.5, 5.3, 4.4)
+top_speed_mps = 33.0
+tank_liters = 14.0
+liters_per_100km = 12.0

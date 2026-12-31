@@ -121,6 +121,10 @@ func _run() -> void:
 	expect(game.field_menu.tab == "map" and game.field_menu.map_view == null, "Map shortcut applies missing-item lock")
 	game.field_menu.select_tab("craft")
 	game.take_action("kit/start/meals")
+	expect(trip.inventory.cooking.is_empty(),"Cannot start a new recipe in TAB")
+	# A 0.6 pot may still be open when the player loads their trip.
+	expect(trip.perform_field_action("craft","kit/start/meals"),"Stage a legacy portion")
+	game.field_menu.refresh()
 	var chop: Button = game.field_menu._hold_button
 	expect(chop != null,"Chop a prepared portion")
 	if chop:
@@ -152,11 +156,26 @@ func _run() -> void:
 	for id in ["coffee_cup","water","milk_coffee","juice","herbal_tea"]:
 		if not trip.inventory.first(id): trip.inventory.add(id)
 		game.show_page("inventory")
-		game.take_action("kit/consume/%d"%trip.inventory.first(id).uid)
+		var item = trip.inventory.first(id)
+		var stock: int = trip.inventory.amount(id)
+		game.take_action("kit/consume/%d"%item.uid)
+		expect(game.page == "field" and trip.inventory.amount(id)==stock,"No consumption through the bag for "+id)
+		game.show_page("")
+		if item.belt_slot != 0: expect(trip.inventory.assign_slot(item,0),"Place "+id+" in quick slot")
+		var draw := InputEventKey.new()
+		draw.physical_keycode = KEY_1
+		draw.pressed = true
+		game._input(draw)
+		var use_drink := InputEventMouseButton.new()
+		use_drink.button_index = MOUSE_BUTTON_LEFT
+		use_drink.pressed = true
+		game._input(use_drink)
 		game.car._update_camera(.1,false)
 		var mug: bool = id in ["coffee_cup","milk_coffee","herbal_tea"]
 		var driver = game.car.driver
 		expect(driver.tools.mug.visible == mug and driver.bottle.visible != mug,"Switch mug and bottle for "+id)
+		game.trail._physics_process(2)
+		expect(trip.inventory.amount(id)==stock-1,"Consume exactly one "+id)
 	game.queue_free()
 	await process_frame
 	print("Field menu checks: ", failures, " failures")

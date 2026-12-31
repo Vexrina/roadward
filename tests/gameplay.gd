@@ -28,7 +28,11 @@ func _run() -> void:
 	check(game.page == "menu", "Startup menu missing")
 	check(game.card.is_inside_tree() and game.body.get_child_count() >= 5, "Start menu did not finish building")
 	game.show_page("settings")
-	check(game.body.find_children("*","HSlider",true,false).size()==2,"Settings controls missing")
+	game.body.get_node("Sound").pressed.emit()
+	check(game.body.find_children("*","HSlider",true,false).size()==4,"Audio mixer controls missing")
+	game.show_page("settings")
+	game.body.get_node("Controls").pressed.emit()
+	check(game.body.find_children("*","HSlider",true,false).size()==2,"Mouse and gamepad controls missing")
 	game.show_page("menu")
 	var start_button = game.body.find_children("*","Button",true,false)[0]
 	start_button.pressed.emit()
@@ -55,8 +59,21 @@ func _run() -> void:
 	game.journey.hydration = 45
 	var bottles: int = game.journey.water
 	game.take_action("drink")
+	check(game.journey.water == bottles and game.page=="field","Cannot drink straight from the menu")
+	var pack = game.journey.inventory
+	pack.assign_slot(pack.first("water"),0)
+	game._input(inventory_key)
+	var select := InputEventKey.new()
+	select.pressed = true
+	select.physical_keycode = KEY_1
+	game._input(select)
+	var use := InputEventMouseButton.new()
+	use.button_index = MOUSE_BUTTON_LEFT
+	use.pressed = true
+	game._input(use)
+	check(game.page.is_empty() and game.car.driver.active_action == "drink", "Drinking from the held bottle starts a gesture")
+	game.trail._physics_process(2.0)
 	check(game.journey.water == bottles-1 and game.journey.hydration == 95, "Drink carried water")
-	check(game.page.is_empty() and game.car.driver.active_action == "drink", "Drinking closes backpack and starts gesture")
 	var lake: Vector2 = game.world._lake_for(Vector2i.ZERO)
 	if not lake.is_finite():
 		check(false, "Rescue fixture needs a lake in the starting cell")
@@ -134,6 +151,8 @@ func _run() -> void:
 	for suffix in ["",".bak",".tmp"]:
 		DirAccess.remove_absolute(game.journey.slot + suffix)
 	game.free()
+	# Allow the audio mixer to release queued playback instances on its own thread.
+	if DisplayServer.get_name()!="headless": await create_timer(.25).timeout
 	print("Integration failures: ",failures)
 	quit(1 if failures else 0)
 

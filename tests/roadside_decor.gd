@@ -18,25 +18,32 @@ func scenario() -> void:
 		for inst in patch.get_children():
 			if not inst is MultiMeshInstance3D or inst.multimesh.mesh!=game.world.shapes[0]: continue
 			var batch: MultiMesh = inst.multimesh
-			for i in batch.instance_count:
-				var xf := batch.get_instance_transform(i)
+			# The dummy rendering server doesn't retain instance transforms.
+			var source: Array = []
+			if DisplayServer.get_name()=="headless":
+				source = game.world._builder._strips[patch.get_meta("key")].batches[0]
+			for i in (source.size() if not source.is_empty() else batch.instance_count):
+				var xf: Transform3D = source[i][0] if not source.is_empty() else batch.get_instance_transform(i)
 				var dims := xf.basis.get_scale()
 				var rail := is_equal_approx(dims.x,.14) and is_equal_approx(dims.y,.28)
 				var post := dims.is_equal_approx(Vector3(.15,.96,.15))
-				if not rail and not post: continue
+				var lamp := dims.is_equal_approx(Vector3(.14,5.2,.14))
+				if not rail and not post and not lamp: continue
 				var p := patch.position+xf.origin
 				p.y = 0
 				var nearest: String = game.world.graph.nearest(p,"")
 				if nearest != edge: continue
 				var margin: float = p.distance_to(curve.get_closest_point(p))-game.world._road_width(edge)*.5
 				min_margin = minf(min_margin,margin)
+				require(absf(margin-1.0)<=.15,"Shoulder offset at "+edge+" = "+str(margin))
+				if post or lamp: require(xf.basis.y.normalized().is_equal_approx(Vector3.UP),"Post stays vertical")
 				if rail: steel+=1
 				else: reflectors+=1
 		var cover: Dictionary = game.world.road_cover_at(Vector2(point.x,point.z),edge)
 		var region: Dictionary = game.world.region_at(Vector2(point.x,point.z))
 		var biome: String = region.biome
 		print("edge=",edge," biome=",biome," vegetation=",game.world.RegionSampler.Profiles.profile(region.id).flora," cover=",cover," rail_spans=",steel," posts=",reflectors," min_clear_from_lane_m=",min_margin)
-		if steel+reflectors>0: require(min_margin>2,"Clear of driven lane")
+		if steel+reflectors>0: require(min_margin>=.85,"Clear of driven lane")
 		if edge=="mill/river": require(steel>0,"Rails on mill river approach")
 		if edge=="road/2": require(not cover.has("asphalt"),"Unpaved ridge omits asphalt markings")
 	var point := Vector2(0,-95)

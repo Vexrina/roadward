@@ -1,0 +1,13 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/rest_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+title = "Автостопщик"
+hint = "попутчик"
+action = "Подвезти попутчика"
+reply = "Спасибо, места хватит. Подскажу, где свернуть."
+opens = 6
+closes = 22
+rain_limit = 0.85

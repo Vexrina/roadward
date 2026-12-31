@@ -19,3 +19,9 @@
 __pycache__/
 *.pyc
 .DS_Store
+
+# Editable Blender scenes are local. Only the game exports belong in Git.
+/art/blender/
+*.blend
+*.blend[0-9]*
+*.blend@

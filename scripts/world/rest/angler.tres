@@ -1,0 +1,16 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/rest_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+title = "Рыбный пруд"
+hint = "свежий улов"
+action = "Купить рыбу · 1 монета"
+reply = "Держи. Утром клюёт лучше, но и сейчас можно попытать счастья."
+item = "fish"
+coins = -1
+regions = PackedInt32Array(1, 2, 4, 9)
+opens = 5
+closes = 20
+rain_limit = 0.75

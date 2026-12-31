@@ -1,0 +1,32 @@
+[gd_resource type="Resource" script_class="VehicleConfig" format=3]
+
+[ext_resource type="Script" path="res://scripts/vehicle/vehicle_config.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = "pickup"
+title = "Пикап"
+mass_kg = 2000.0
+center_of_mass_height = 0.66
+hull_size = Vector3(1.95, 1.4, 5.0)
+wheel_radius = 0.435
+wheelbase_m = 3.2
+track_m = 1.92
+tire_width = 0.255
+suspension_travel = 0.38
+spring_n_per_m = 37000.0
+damping_ns_per_m = 3550.0
+anti_roll_n_per_m = 13000.0
+max_steer_low = 34.0
+cornering_g = 1.2
+steer_rate = 3.0
+front_brake_n = 9800.0
+rear_brake_n = 6400.0
+engine_force_n = 7750.0
+drive = "all"
+gear_ratios = PackedFloat32Array(18.9, 12.2, 8.9, 7.1, 6.0)
+reverse_ratio = 17.8
+top_speed_mps = 30.0
+air_resistance = 0.00115
+tank_liters = 70.0
+liters_per_100km = 41.0

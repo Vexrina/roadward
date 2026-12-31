@@ -154,7 +154,21 @@ def regional_ambience():
     save("echo", gust + .54 * np.roll(gust, round(.32*RATE)) + .29 * np.roll(gust, round(.69*RATE)))
 
 
+def companion():
+    # Two short strokes of fur, then a separate warning hiss.
+    t = time(.76)
+    strokes = np.exp(-105*(t-.16)**2) + .75*np.exp(-78*(t-.53)**2)
+    save("pet_stroke", strokes*(.7*noise(t, 22) + .25*noise(t, 5))
+         * (.9+.1*tone(t, 29)))
+    t = time(.68)
+    air = noise(t, 1)
+    hiss = air - np.convolve(air, np.ones(7)/7, "same")
+    save("cat_hiss", hiss * (1-np.exp(-58*t)) * np.exp(-4.2*t)
+         * (.8+.2*np.sin(t*37)))
+
+
 if __name__ == "__main__":
     generate()
     driving()
     regional_ambience()
+    companion()

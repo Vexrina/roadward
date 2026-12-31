@@ -121,7 +121,8 @@ func visit(short_name: String, returning: bool) -> bool:
 		game._input(ev)
 		if not require(tray.item=="water" and game.journey.water==before-1,"Leave bottle via E"): return false
 		press_tab()
-		if not require(game.page=="field" and game.pack_text().contains(game.Catalog.label(track)),"TAB shows recording"): return false
+		var cells: Array = game.field_menu._controls.pack_panel.grid.get_children()
+		if not require(game.page=="field" and cells.any(func(cell): return cell.tooltip_text.contains(game.Catalog.label(track))),"TAB shows recording"): return false
 		await shot(short_name+"-backpack")
 		press_tab()
 	await walk_to(site.to_global(c+Vector3(-0.4,0,0)))

@@ -2,12 +2,12 @@ extends Node3D
 ## Presentation of the authoritative driver. Coordinates passed to sync_pose are world-space.
 
 const GESTURE := preload("res://scenes/driver/gesture.tres")
-const BOARD_SECONDS := 0.56
+const BOARD_SECONDS := 0.6
 const ACTIONS := {
 	"eat":1.65,"drink":1.65,"tea":1.85,"coffee":1.85,"rest":2.8,"sleep":2.8,
 	"sleep_ground":2.8,"sleep_van":2.8,"sleep_bed":2.8,"sleep_tent":2.8,
 	"read":2.25,"chop":1.65,"cut":1.65,"cook":1.8,"stir":1.8,"pour":1.65,
-	"refuel":1.65,"wash":1.95,"repair":1.95,"service":2.8,"wheel":2.1,"oil":2.2,"hood":1.65,
+	"refuel":1.65,"siphon":5.8,"wash":1.95,"repair":1.95,"service":2.8,"wheel":2.1,"oil":2.2,"hood":1.65,
 	"wave":1.5,"point":1.4,"greet":1.15,"pet":1.9,"feed":1.85,"call":1.45,
 	"shift":.52,"belt":1.65,"collect":1.1,"carry":1.25
 }
@@ -55,7 +55,20 @@ var was_walking := false
 var initialized := false
 var board_time := BOARD_SECONDS
 var board_from := Transform3D.IDENTITY
+var passenger_seat := -1
+var doorway := Vector3.INF
+var door_delay := 0.0
+var simple_hands := false
+var _body_meshes: Array[MeshInstance3D] = []
+var _hand_fade := 0.0
+var _sleeves := []
 var seated_cached := false
+# A fireside seat is independent of car boarding and sleep. Keep the standing
+# controller on the accessible side of the bench while the body sits down.
+var fireside := {}
+var _seat_pose := Transform3D.IDENTITY
+var _sit_phase := 0.0
+var sit_weight := 0.0
 var last_wheel := Transform3D.IDENTITY
 var bottle := Node3D.new()
 var bowl := Node3D.new()
@@ -68,6 +81,9 @@ var sleep_surface := Transform3D.IDENTITY
 var has_sleep_surface := false
 var service_wheel := -1
 var service_targets := PackedVector3Array([Vector3.INF,Vector3.INF])
+var wheel_tool := preload("res://scripts/driver/wheel_tool.gd").new()
+var _tool_serial := -1
+var _tool_verb := ""
 var _foot_basis := Basis.IDENTITY
 
 func _ready() -> void:
@@ -75,6 +91,7 @@ func _ready() -> void:
 	skeleton = mannequin.find_children("*", "Skeleton3D", true, false).front() as Skeleton3D
 	for mesh in mannequin.find_children("*", "MeshInstance3D", true, false):
 		if mesh.name.begins_with("DriverHead"): heads.append(mesh)
+		elif mesh.name.begins_with("DriverBody"): _body_meshes.append(mesh)
 	for i in skeleton.get_bone_count():
 		var bone_name := skeleton.get_bone_name(i)
 		bones[bone_name] = i
@@ -146,6 +163,28 @@ func configure(next: Resource) -> void:
 func dress(appearance: Dictionary, outfit: Dictionary) -> void:
 	wardrobe.update(self,appearance,outfit)
 
+func _fade_hands(fade: float) -> void:
+	# GeometryInstance3D.transparency has no effect in GL Compatibility.
+	# Clone only this actor's sleeves and palms. Other riders share the mesh.
+	if fade > 0.0 and _sleeves.is_empty():
+		for mesh in _body_meshes:
+			for i in mesh.mesh.get_surface_count():
+				var base := mesh.mesh.surface_get_material(i) as StandardMaterial3D
+				if not base or base.resource_name.get_slice(".",0) not in ["Canvas","Yoke","Skin"]: continue
+				var original := mesh.get_surface_override_material(i)
+				var material := mesh.get_active_material(i).duplicate() as StandardMaterial3D
+				material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				mesh.set_surface_override_material(i,material)
+				_sleeves.append([mesh,i,original,material])
+	for layer in _sleeves:
+		if fade == 0.0:
+			layer[0].set_surface_override_material(layer[1],layer[2])
+		else:
+			layer[3].albedo_color.a = 1.0-fade
+	if fade == 0.0: _sleeves.clear()
+	wardrobe.fade_gloves(fade)
+	_hand_fade = fade
+
 func _reveal() -> void:
 	if not $Mannequin.visible:
 		reset_physics_interpolation()
@@ -158,14 +197,27 @@ func stand_for_preview() -> void:
 	_pose_arms(0.0,self,0.0)
 	_reveal()
 
+func preview_idle(seconds: float) -> void:
+	# Small absolute offsets from rest, never accumulated on top of a
+	# previous pose. Only the editor calls this on its own isolated actor.
+	var chest: int = bones[&"Chest"]
+	var head: int = bones[&"Head"]
+	var chest_rest := skeleton.get_bone_rest(chest).origin
+	var head_rest := skeleton.get_bone_rest(head).basis.get_rotation_quaternion()
+	var inhale := sin(seconds*1.65)
+	skeleton.set_bone_pose_position(chest,chest_rest+Vector3.UP*inhale*.0035)
+	var nod := Quaternion(Vector3.RIGHT,inhale*.011)
+	var glance := Quaternion(Vector3.UP,sin(seconds*.77)*.043)
+	skeleton.set_bone_pose_rotation(head,head_rest*glance*nod)
+
 func sit_passenger() -> void:
 	skeleton.reset_bone_poses()
-	wardrobe.apply(self)
+	wardrobe.apply(self,1.0)
 	_pose_body(1.0,0.0)
 	for index in 2:
 		var side := -1 if index==0 else 1
 		var limb: Array = LIMBS[index]
-		_solve(limb[3],limb[4],limb[5],to_global(Vector3(side*.16,1.05,-.27)),Vector3(side*.6,-1,.3))
+		_solve(limb[3],limb[4],limb[5],to_global(wardrobe.local_point(Vector3(side*.16,1.05,-.27),1.0)),Vector3(side*.6,-1,.3))
 	_pose_belt(1.0)
 	_reveal()
 
@@ -175,6 +227,7 @@ func play_action(id: String) -> void:
 	if id.begins_with("pet_"): id = "pet"
 	id = ACTION_ALIASES.get(id,id)
 	if not ACTIONS.has(id): return
+	wheel_tool.clear()
 	action_serial += 1
 	has_sleep_surface = false
 	service_wheel = -1
@@ -182,22 +235,57 @@ func play_action(id: String) -> void:
 	action_time = 0.0
 	action_duration = ACTIONS[id]
 
-func sync_remote_action(state: Dictionary, remote_can_side := 0) -> void:
+func stop_wheel(serial := -1) -> void:
+	if serial>=0:
+		# A quick cancellation may overtake the buffered motion packet.
+		# Keep the completed serial so that packet cannot restart the repair.
+		if serial<_remote_serial: return
+		_remote_serial = serial
+	if active_action=="wheel":
+		active_action = ""
+		tools.wrench.hide()
+	wheel_tool.clear()
+	service_wheel = -1
+	_tool_serial = -1
+	_tool_verb = ""
+
+func reset_remote_gesture() -> void:
+	_remote_serial = -1
+	active_action = ""
+	stop_wheel()
+
+# The reliable tool notice and the driver's motion use separate channels.
+# Either may arrive first. Never apply the tool to a different gesture.
+func remote_wheel_tool(serial: int, verb: String) -> void:
+	if serial < _remote_serial: return
+	_tool_serial = serial
+	_tool_verb = verb
+	if serial==_remote_serial and active_action=="wheel":
+		wheel_tool.equip(self,verb)
+
+func sync_remote_action(state: Dictionary, remote_can_side := 0, hand_verb := "") -> void:
+	var serial: int = state.get("gesture_serial",-1)
+	if serial>=0 and serial<_remote_serial: return
 	pouring = state.get("pouring",false)
 	can_side = remote_can_side
 	held_item = state.get("held_item","")
 	carrying = not held_item.is_empty()
-	var serial: int = state.get("gesture_serial",-1)
-	if serial == _remote_serial: return
+	if serial == _remote_serial:
+		if active_action=="wheel" and wheel_tool.item.is_empty() and not hand_verb.is_empty():
+			wheel_tool.equip(self,hand_verb)
+		return
 	_remote_serial = serial
 	var id: String = state.get("gesture","")
 	if id not in ACTIONS:
 		active_action = ""
+		wheel_tool.clear()
 		return
 	play_action(id)
+	action_duration = clampf(state.get("gesture_duration",action_duration),.1,30.0)
 	if id=="wheel":
 		var index: int = state.get("service_wheel",-1)
 		service_wheel = index if index in range(4) else -1
+		wheel_tool.equip(self,_tool_verb if _tool_serial==serial else hand_verb)
 	if id in ["sleep_bed","sleep_tent"] and state.get("sleep_surface") is Transform3D:
 		sleep_surface = state.sleep_surface
 		has_sleep_surface = true
@@ -224,10 +312,10 @@ func lever_position() -> Vector3:
 
 func _belt_tip() -> Vector3:
 	var pull := smoothstep(.18,.67,action_time/action_duration) if active_action=="belt" else 1.0
-	return Vector3(-.2,1.43,-.29).lerp(Vector3(.21,.97,-.21),pull)
+	return wardrobe.local_point(Vector3(-.2,1.43,-.29).lerp(Vector3(.21,.97,-.21),pull),1.0)
 
 func _pose_belt(seated: float) -> void:
-	var start := Vector3(-.24,1.47,-.31)
+	var start := wardrobe.local_point(Vector3(-.24,1.47,-.31),1.0)
 	var end := _belt_tip()
 	var axis := end-start
 	belt.visible = seated>.97 and axis.length()>.075
@@ -243,9 +331,22 @@ func _attach_grips(wheel: Node3D) -> void:
 		grip.position = config.steering_grip * Vector3(side,1,1)
 		grip_targets.append(grip)
 
+func _steering_grip(index: int, side: int) -> Vector3:
+	# Follow the spokes on ordinary turns. Near full lock let the rim slide
+	# through the lower hand while the upper hand continues to push. Both
+	# markers stay exactly on the rim, without crossing or stretching arms.
+	var marker := grip_targets[index]
+	var angle: float = marker.get_parent().rotation.z
+	var turn := absf(angle)
+	var arc := 1.74 if side*angle > 0 else 1.04
+	var follow := minf(turn,.63)+(arc-.63)*tanh(maxf(0.0,turn-.63)/(arc-.63))
+	var point: Vector3 = config.steering_grip * Vector3(side,1,1)
+	marker.position = point.rotated(Vector3.BACK,signf(angle)*follow-angle)
+	return marker.global_position
+
 func _lie_down(standing: Transform3D, feet: Vector3) -> Transform3D:
 	var support := sleep_surface if has_sleep_surface else Transform3D(_foot_basis*Basis(Vector3.UP,PI*.5),feet)
-	var hips: Vector3 = (rest_world[&"Hips"] as Transform3D).origin
+	var hips: Vector3 = (rest_world[&"Hips"] as Transform3D).origin*wardrobe._body
 	var pivot := (standing*hips).lerp(support*Vector3(0,.15,-.03),sleep_blend)
 	var pose := standing.basis.slerp(support.basis,sleep_blend)*Basis(Vector3.RIGHT,PI*.5*sleep_blend)
 	return Transform3D(pose,pivot-pose*hips)
@@ -254,36 +355,53 @@ func sync_pose(dt: float, body: Node3D, wheel: Node3D, walking: bool, feet: Vect
 	if not skeleton: return
 	if not grip_targets.is_empty() and (not is_instance_valid(grip_targets[0]) or grip_targets[0].get_parent() != wheel):
 		configure(config)
-	if grip_targets.is_empty(): _attach_grips(wheel)
+	if passenger_seat < 0 and grip_targets.is_empty(): _attach_grips(wheel)
 	var changed := initialized and was_walking != walking
-	if changed:
-		board_time = 0.0
+	if changed and walking and not fireside.is_empty():
+		# A late observer first saw the default car pose, but this traveller
+		# was already sitting at the camp; there was no door transition.
+		board_time = BOARD_SECONDS
+		_sit_phase = 1.0
+	elif changed:
+		board_time = -door_delay
 		board_from = global_transform
 	if not active_action.is_empty():
 		action_time += minf(dt,.1)
 		if pouring and active_action=="pour": action_time = minf(action_time,.55*action_duration)
 		if action_time >= action_duration: active_action = ""
+	if active_action!="wheel" and not wheel_tool.item.is_empty(): wheel_tool.clear()
 	var gesture: float = GESTURE.sample_baked(action_time / action_duration) if not active_action.is_empty() else 0.0
 	prone_blend = clampf(prone,0,1) if walking else 0.0
 	sleep_blend = gesture if walking and active_action.begins_with("sleep_") else 0.0
 	_foot_basis = Basis(Vector3.UP,yaw)
 	_crouch = move_toward(_crouch,float(walking and crouched),dt*5.0)
-	posture_drop = .47*smoothstep(0,1,_crouch) if walking else 0.0
+	posture_drop = .47*smoothstep(0,1,_crouch)*wardrobe._body.y if walking else 0.0
 	if walking:
 		match active_action:
 			"rest","sleep": posture_drop = maxf(posture_drop,.73*gesture)
 			"wheel": posture_drop = maxf(posture_drop,.60*gesture)
+			"siphon": posture_drop = maxf(posture_drop,.35*gesture)
 			"feed","pet": posture_drop = maxf(posture_drop,.46*gesture)
 			"collect": posture_drop = maxf(posture_drop,.23*gesture)
 	var target := Transform3D(_foot_basis,feet+_foot_basis.z*.13)
 	if not walking:
-		target = body.global_transform * Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * .91), config.driver_seat)
+		var anchor: Vector3 = config.driver_seat if passenger_seat < 0 else config.passenger_seats[passenger_seat]
+		target = body.global_transform * Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * .91), anchor)
 	else:
 		target.origin.y -= posture_drop
-	if sleep_blend>0:
+	var sitting := walking and not fireside.is_empty()
+	if sitting:
+		_seat_pose = Transform3D(Basis(Vector3.UP,fireside.yaw),fireside.point)
+	_sit_phase = move_toward(_sit_phase,float(sitting),minf(dt,.1)*2.1) if walking else 0.0
+	sit_weight = smoothstep(0,1,_sit_phase)
+	if sit_weight>0:
+		var hips: Vector3 = (rest_world[&"Hips"] as Transform3D).origin*wardrobe._body
+		var goal := _seat_pose.translated_local(Vector3(0,.11,0)-hips)
+		target = target.interpolate_with(goal,sit_weight)
+	elif sleep_blend>0:
 		target = _lie_down(target,feet)
 	elif prone_blend>0:
-		var hip: Vector3 = (rest_world[&"Hips"] as Transform3D).origin
+		var hip: Vector3 = (rest_world[&"Hips"] as Transform3D).origin*wardrobe._body
 		var lowered := feet+_foot_basis.z*.74+Vector3.UP*.205
 		var pivot := (target*hip).lerp(lowered,prone_blend)
 		target.basis = _foot_basis*Basis(Vector3.RIGHT,-PI*.5*prone_blend)
@@ -306,7 +424,17 @@ func sync_pose(dt: float, body: Node3D, wheel: Node3D, walking: bool, feet: Vect
 	var board := smoothstep(0.0, BOARD_SECONDS, board_time)
 	global_transform = board_from.interpolate_with(target, board) if board < 1.0 else target
 	if board < 1.0:
-		global_position.y -= sin(board * PI) * .10
+		if doorway.is_finite():
+			# The sill is a waypoint on the path through the open door.
+			var middle := body.to_global(doorway)
+			var half := board_from.origin.lerp(target.origin, .5)
+			global_position += (middle - half) * (4.0 * board * (1.0 - board))
+		else:
+			global_position.y -= sin(board * PI) * .10
+	if simple_hands or _hand_fade > 0.0:
+		var fade := .74*smoothstep(.03,.31,-look.y) if own_eyes and not walking and simple_hands else 0.0
+		if not is_equal_approx(fade,_hand_fade):
+			_fade_hands(fade)
 	wardrobe.visible_to_owner(own_eyes,not walking)
 	for head in heads:
 		head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if own_eyes else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -317,17 +445,18 @@ func sync_pose(dt: float, body: Node3D, wheel: Node3D, walking: bool, feet: Vect
 		var closed := smoothstep(.18,.50,progress) * (1.0 - smoothstep(.64,.94,progress))
 		(eyelids.material as ShaderMaterial).set_shader_parameter("closed",closed)
 	var stable := not walking and board_time >= BOARD_SECONDS and active_action.is_empty()
-	if stable and seated_cached and look == _previous_look and wheel.transform.is_equal_approx(last_wheel):
+	if stable and seated_cached and look == _previous_look and (passenger_seat >= 0 or wheel.transform.is_equal_approx(last_wheel)):
 		return
 	seated_cached = stable
 	_previous_look = look
 	last_wheel = wheel.transform
 	skeleton.reset_bone_poses()
-	wardrobe.apply(self)
 	var seated := (1.0 - board if walking else board) if board < 1.0 else float(not walking)
+	wardrobe.apply(self,seated)
 	_pose_body(seated,gesture)
 	_pose_belt(seated)
 	_pose_arms(seated,body,gesture)
+	if not wheel_tool.item.is_empty(): wheel_tool.align(self)
 	_reveal()
 
 func _joint(bone: StringName) -> Vector3:
@@ -377,8 +506,9 @@ func _solve(a: StringName, b: StringName, c: StringName, end_point: Vector3, pol
 
 func _pose_body(seated: float, gesture: float) -> void:
 	var resting := active_action in ["rest", "sleep"]
-	var lean := .39 if active_action in ["oil","wheel","service","repair","pet","feed","collect","chop","cut"] else .0
+	var lean := .39 if active_action in ["oil","wheel","service","siphon","repair","pet","feed","collect","chop","cut"] else .0
 	var bow := seated * .43 + lean*gesture + .28*_crouch + (gesture * .24 if resting else 0.0)
+	bow = lerpf(bow,.16,sit_weight)
 	if running: bow += .17*_stride
 	if carrying: bow -= .10*(1.0-seated)
 	if active_action=="wheel": bow += .24*gesture
@@ -402,13 +532,18 @@ func _pose_body(seated: float, gesture: float) -> void:
 		var limb: Array = LIMBS[0 if side < 0 else 1]
 		var swing := sin(walk_phase)*side*_stride
 		var lift := maxf(0,cos(walk_phase)*side)*_stride*(.21 if running else .10)
-		var ankle := Vector3(side*.135,.105+lift+posture_drop,-.02-side*.060)
+		var ankle := Vector3(side*.135*wardrobe.fitted.x,.105*wardrobe.fitted.y+lift+posture_drop,-.02-side*.060)
 		ankle += _stride_axis*swing*(.39 if running else .18 if carrying else .27)
 		if resting: ankle += Vector3(.082*side,0,-.56)*gesture
 		if sleep_blend>0:
 			ankle = ankle.lerp(Vector3(side*.12,.25 if active_action in ["sleep_van","sleep_tent"] else .15,.045),sleep_blend)
-		var seat_ankle := Vector3(side*.17, .57, -.52)
+		var seat_ankle := Vector3(side*.17*wardrobe.fitted.x, .57, -.52)
+		if side < 0 and active_action == "shift" and config.transmission_type == "manual":
+			seat_ankle += Vector3(.012, .038, -.13)*gesture
 		var foot := to_global(ankle.lerp(seat_ankle, seated))
+		if sit_weight>0:
+			var seat_foot := _seat_pose*Vector3(side*.18*wardrobe.fitted.x,-.4,-.46*wardrobe.fitted.y)
+			foot = foot.lerp(seat_foot,sit_weight)
 		var knee := Vector3(side*.06,0,-1)
 		if prone_blend>0:
 			var start := Vector3(side*.135,.105,.11-side*.06)
@@ -443,8 +578,12 @@ func _action_hand(side: int, body: Node3D) -> Vector3:
 			if active_action in ["cut","chop"]: return Vector3(.09,1.19+.075*sin(phase),-.4)
 			return Vector3(-.09+.055*cos(phase),1.32,-.37+.055*sin(phase))
 		"wheel":
+			if not wheel_tool.item.is_empty(): return wheel_tool.fallback(side,action_time)
 			if side<0: return Vector3(-.18,.79,-.4)
 			return Vector3(.065+.09*cos(action_time*8),.75+.09*sin(action_time*8),-.44)
+		"siphon":
+			if side<0: return Vector3(-.22,1.01,-.54)
+			return Vector3(.16,1.17+.027*sin(action_time*5),-.57)
 		"pour","refuel":
 			if not carrying and side != (-1 if can_side<0 else 1): return Vector3.INF
 			return Vector3(side*.145,1.17+.12*smoothstep(.28,.55,t),-.49)
@@ -468,7 +607,7 @@ func _action_hand(side: int, body: Node3D) -> Vector3:
 	return Vector3.INF
 
 func _pose_arms(seated: float, body: Node3D, gesture: float) -> void:
-	bottle.visible = active_action in ["drink","oil","service"] or (active_action in ["pour","refuel"] and can_side==0)
+	bottle.visible = active_action in ["drink","oil","service"] or (active_action=="pour" and can_side==0)
 	bowl.visible = active_action in ["eat","stir","cook"]
 	spoon.visible = bowl.visible
 	var tool := ""
@@ -476,7 +615,8 @@ func _pose_arms(seated: float, body: Node3D, gesture: float) -> void:
 		"tea","coffee": tool = "mug"
 		"read": tool = "notebook"
 		"cut","chop": tool = "knife"
-		"wheel","repair": tool = "wrench"
+		"wheel": tool = "wrench" if wheel_tool.item.is_empty() else ""
+		"repair": tool = "wrench"
 		"wash": tool = "sponge"
 	for key in tools: tools[key].visible = key==tool
 	for index in 2:
@@ -485,22 +625,29 @@ func _pose_arms(seated: float, body: Node3D, gesture: float) -> void:
 		var hand: StringName = limb[5]
 		var forearm: StringName = limb[4]
 		var swing := sin(walk_phase)*side*_stride*(.29 if running else .16)
-		var palm := to_global(Vector3(side*.24,.86,-.10+swing))
+		var palm := to_global(Vector3(side*.276,.834,-.101+swing)*wardrobe.fitted)
 		if carrying:
 			var width := .295 if held_item=="spare_wheel" else .20 if held_item=="bicycle" else .15
-			palm = to_global(Vector3(side*width,1.12+.014*cos(2*walk_phase)*_stride,-.40))
-		var grip := grip_targets[index].global_position if seated>0 else palm
+			palm = to_global(Vector3(side*width,1.12*wardrobe.fitted.y+.014*cos(2*walk_phase)*_stride,-.40))
+		var grip := palm
+		if seated > 0:
+			grip = _steering_grip(index,side) if passenger_seat < 0 else to_global(wardrobe.local_point(Vector3(side*.16,1.05,-.27),seated))
 		palm = palm.lerp(grip,seated)
+		if sit_weight>0 and not carrying:
+			palm = palm.lerp(_seat_pose*Vector3(side*.18,.23,-.35),sit_weight)
 		var fingers := (global_basis * Vector3(0,-1,-.16)).normalized()
+		if sit_weight>0: fingers = fingers.lerp(_seat_pose.basis*Vector3(-side*.24,-.14,-.96),sit_weight)
 		if carrying: fingers = (global_basis*Vector3(-side*.65,.1,-.78)).normalized()
 		fingers = fingers.lerp((body.global_basis * Vector3(0,.22,-1)).normalized(), seated).normalized()
 		if gesture>0:
 			var hand_target := _action_hand(side,body)
 			if hand_target.is_finite():
+				if active_action not in ["shift","belt"]:
+					hand_target = wardrobe.local_point(hand_target,seated)
 				var direction := Vector3(0,.6,-.65)
 				match active_action:
 					"wave","greet": direction = Vector3(.25*sin(12*action_time),1,0)
-					"point","wash","feed","pet": direction = Vector3.FORWARD
+					"point","wash","feed","pet","siphon": direction = Vector3.FORWARD
 					"wheel","repair","read","pour","refuel": direction = Vector3(-side*.6,0,-.8)
 				var goal := to_global(hand_target)
 				var contact := service_targets[index]
@@ -513,7 +660,10 @@ func _pose_arms(seated: float, body: Node3D, gesture: float) -> void:
 					direction = Vector3.FORWARD
 				palm = palm.lerp(goal,gesture)
 				fingers = fingers.lerp((global_basis*direction).normalized(),gesture).normalized()
-		var elbow := Vector3(side*.68,-1,.3)
+		var elbow := Vector3(side*lerpf(.26,.68,seated),-1,.38)
+		if seated>0 and passenger_seat<0:
+			var relative: Vector3 = body.to_local(grip) - config.steering_wheel
+			elbow.y += .36*smoothstep(.03,.14,relative.y)
 		if prone_blend>0:
 			palm = palm.lerp(to_global(Vector3(side*.14,1.52,.12)),prone_blend)
 			fingers = fingers.lerp(global_basis*Vector3(-side*.65,.75,0),prone_blend).normalized()

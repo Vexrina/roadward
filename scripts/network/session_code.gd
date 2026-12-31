@@ -2,8 +2,9 @@ extends Node
 
 const LETTERS := "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 const PORT := 27845
-const QUERY := "Roadward/6.4?"
-const REPLY := "Roadward/6.4!"
+const PROTOCOL := "roadward-trip-v7"
+const QUERY := PROTOCOL+"?"
+const REPLY := PROTOCOL+"!"
 signal found(address: String)
 signal expired
 var code := ""

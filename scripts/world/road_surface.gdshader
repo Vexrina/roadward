@@ -20,6 +20,10 @@ void fragment() {
 	blend /= max(0.001, dot(blend, vec3(1.0)));
 	vec3 p = world_p * 10.0;
 	float fleck = dot(blend, vec3(grain(p.yz), grain(p.xz), grain(p.xy)));
+	// Blend toward the mean before a grain cell falls below a screen pixel.
+	float detail = (1.0 - smoothstep(0.42, 1.6, length(fwidth(p))))
+		* (1.0 - smoothstep(22.0, 85.0, length(VERTEX)));
+	fleck = mix(0.5, fleck, detail);
 	float edge = smoothstep(0.30, 0.50, abs(UV.x - 0.5));
 	float lane = 1.0 - smoothstep(0.025, 0.11, abs(abs(UV.x - 0.5) - 0.26));
 	vec3 base = COLOR.rgb;
@@ -34,6 +38,7 @@ void fragment() {
 		float hollows = mix(mix(grain(k),grain(k+vec2(1,0)),w.x),
 			mix(grain(k+vec2(0,1)),grain(k+vec2(1)),w.x),w.y);
 		float film = wetness * smoothstep(1.04-wetness*.5,1.05-wetness*.34,hollows);
+		film = mix(film, wetness * wetness * 0.33, smoothstep(0.12, 0.85, length(fwidth(cell))));
 		float earth = smoothstep(.02,.12,COLOR.r-COLOR.b);
 		ALBEDO *= 1.0-wetness*(.06+.14*earth);
 		ALBEDO = mix(ALBEDO, mix(vec3(.16,.23,.26), vec3(.19,.14,.09),earth),film*.63);

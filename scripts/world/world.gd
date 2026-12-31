@@ -4,10 +4,57 @@ const Practical := preload("res://scripts/world/lighting/practical_lights.gd")
 const Geometry := preload("res://scripts/world/chunk_geometry.gd")
 const Wildlife := preload("res://scripts/world/wildlife.gd")
 const RoadLife := preload("res://scripts/world/road_life.gd")
+const RoadTasks := preload("res://scripts/world/road_tasks.gd")
+const HorizonBand := preload("res://scripts/world/horizon_band.gd")
 const StopSite := preload("res://scripts/station/stop_site.gd")
+const CompactPost := preload("res://scripts/station/compact_post.gd")
+const RestSite := preload("res://scripts/world/rest_site.gd")
+const Signals := preload("res://scripts/story/signal_site.gd")
+const RoadLights := preload("res://scripts/story/northern_lights.gd")
+var _signal_route := false
+var _signals := RoadLights.new()
 var trip
+var _car: Node3D
+var _party := preload("res://scripts/world/route_party.gd").new()
 var walker_xz := Vector2.INF
 var walker_visibility := 0.0
+signal wildlife_hit(spawn: Vector3, point: Vector3, velocity: Vector3, strength: float)
+signal wildlife_sound(point: Vector3, strength: float)
+
+func replay_wildlife_hit(spawn: Vector3, point: Vector3, velocity: Vector3, strength: float) -> void:
+	if not is_instance_valid(_car) or not _car.passenger_view: return
+	_car.wildlife_impact(strength,0,0)
+	wildlife_sound.emit(point,strength)
+	# Spawn position is stable across stream timing and animation phases.
+	for animal in get_tree().get_nodes_in_group("roadward_wildlife"):
+		if animal.world != self: continue
+		if animal.get_parent().to_global(animal.origin).distance_squared_to(spawn)<.01:
+			animal.begin_impact(point,velocity)
+			break
+
+func bind_car(car: Node3D) -> void:
+	_car = car
+
+func configure(seed_value: int, unbounded: bool, legacy_stations := {}) -> void:
+	super.configure(seed_value,unbounded,legacy_stations)
+	_sync_posts()
+
+func _sync_posts() -> void:
+	var compact: bool = trip != null and trip.compact_posts
+	var active: bool = trip != null and not trip.north.is_empty()
+	if active!=_signal_route:
+		_signal_route = active
+		# Keep the clerk who just stamped the waybill alive until the driver
+		# leaves. A late-joining client can already be beside a signal.
+		if last_index>=37: last_route = -2147483648
+	if active and trip.north.phase=="after":
+		endless = true
+		graph.endless = true
+	if graph.compact_posts != compact:
+		graph.compact_posts = compact
+		last_route = -2147483648
+	if last_route == -2147483648: _client_next_stream_ms = 0
+
 func set_prival(value: bool) -> void:
 	if value != prival_enabled:
 		prival_enabled = value
@@ -21,11 +68,16 @@ const Weather := preload("res://scripts/world/environment_state.gd")
 var chunks := {}
 var shapes: Array[Mesh] = []
 var earth_material := StandardMaterial3D.new()
+var _north_band := HorizonBand.new()
+var _south_band := HorizonBand.new()
+var _band_dirty := false
 var sun := DirectionalLight3D.new()
 var atmosphere := Environment.new()
 var ambience := preload("res://scripts/world/region_ambience.gd").new()
 var road_material := ShaderMaterial.new()
 var plant_material := ShaderMaterial.new()
+var rooted_material := ShaderMaterial.new()
+var _pole_material := ShaderMaterial.new()
 var day_cycle := preload("res://scripts/world/lighting/day_cycle.gd").new()
 var last_game_day := -1
 var rain := MultiMeshInstance3D.new()
@@ -47,6 +99,8 @@ func _ready() -> void:
 	_builder = Geometry.new()
 	_trunk_shape.radius = 0.22
 	_trunk_shape.height = 2.4
+	_pole_shape.radius = .145
+	_pole_shape.height = 7.0
 	var material := StandardMaterial3D.new()
 	material.vertex_color_use_as_albedo = true
 	material.vertex_color_is_srgb = true
@@ -79,14 +133,23 @@ func _ready() -> void:
 	shapes.assign([cube, needle, stone])
 	for mesh in shapes:
 		mesh.material = material
+	Models.append(shapes,_builder._line)
+	_pole_material.shader = preload("res://scripts/world/painted_wood.gdshader")
 	var env := WorldEnvironment.new()
 	env.environment = atmosphere
 	add_child(env)
+	env.add_child(_signals)
+	for band in [_north_band,_south_band]:
+		band.material_override = earth_material
+		band.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		env.add_child(band)
 	add_child(sun)
 	env.add_child(day_cycle)
 	env.add_child(ambience)
 	road_material.shader = preload("res://scripts/world/road_surface.gdshader")
 	plant_material.shader = preload("res://scripts/world/foliage.gdshader")
+	rooted_material.shader = plant_material.shader
+	rooted_material.set_shader_parameter("rooted",true)
 	day_cycle.setup(atmosphere, sun)
 	_build_rain()
 	update_world(0, 0, 9)
@@ -114,9 +177,12 @@ var _assembly_frame := -1
 var _assembling: Node3D
 var _north := true
 var _async := false
+var _client_next_stream_ms := 0
 var _trunk_shape := CylinderShape3D.new()
+var _pole_shape := CylinderShape3D.new()
 
 func _exit_tree() -> void:
+	_party.clear()
 	_finish_job(false)
 	if _assembling: _assembling.free()
 	_assembly = Callable()
@@ -151,6 +217,7 @@ func _remove_chunk(index: int) -> void:
 	var old: Node3D = chunks[index]
 	_active.erase(old.get_meta("key"))
 	chunks.erase(index)
+	_band_dirty = true
 	for part in old.get_children():
 		if part is MultiMeshInstance3D:
 			part.multimesh = null
@@ -169,6 +236,7 @@ func _remove_chunk(index: int) -> void:
 	old.free()
 
 func update_world(distance: float, route: int, hour: float, car_x := 0.0, game_day := 0, heading := Vector2.UP) -> void:
+	_client_next_stream_ms = 0
 	_environment(distance,hour,car_x,game_day,heading)
 	_schedule(distance,route,car_x,heading,false)
 
@@ -177,7 +245,20 @@ func stream_world(distance: float, route: int, hour: float, car_x := 0.0, game_d
 	_schedule(distance,route,car_x,heading,true)
 	_pump_stream()
 
+# The client renders the filtered vehicle pose. Update weather and keep the
+# outstanding worker moving between requests. A turn in place must not swap
+# the whole north/south preload corridor every time heading.y crosses zero.
+func stream_client(distance: float, route: int, hour: float, car_x := 0.0, game_day := 0, heading := Vector2.UP) -> void:
+	_environment(distance,hour,car_x,game_day,heading)
+	_sync_posts()
+	var now := Time.get_ticks_msec()
+	if now >= _client_next_stream_ms and (floori(distance/CHUNK)!=last_index or snappedf(car_x,250)!=stream_x or route!=last_route):
+		_client_next_stream_ms = now+250
+		_schedule(distance,route,car_x,heading,true)
+	_pump_stream()
+
 func _schedule(distance: float, route: int, car_x: float, heading: Vector2, background: bool) -> void:
+	_sync_posts()
 	var index := floori(distance / CHUNK)
 	var band := snappedf(car_x,250)
 	var north := heading.y<=0
@@ -204,7 +285,7 @@ func _schedule(distance: float, route: int, car_x: float, heading: Vector2, back
 	for delta: int in [0,1,2,-1,3,4,-2]:
 		var next := index+(delta if north or not background else -delta)
 		var key := Vector2i(roundi(band/250),next)
-		var spec := [key,world_seed,endless,prival_enabled,background and delta>2,route if next%20==0 else 0]
+		var spec := [key,world_seed,endless,prival_enabled,background and delta>2,route if next%20==0 else 0,graph.compact_posts]
 		_requested[key] = spec
 		if (reset or _active.get(key,[])!=spec) and _building!=spec: _pending.append(key)
 	for old: int in chunks.keys():
@@ -293,6 +374,7 @@ func _install(spec: Array) -> void:
 	node.set_meta("key",key)
 	node.position = packet.origin
 	var land := _mesh(node,packet.land[0],earth_material)
+	HorizonBand.remember(node,packet.land[0])
 	if packet.land[1]:
 		var water := MeshInstance3D.new()
 		var plane := PlaneMesh.new()
@@ -312,7 +394,7 @@ func _install(spec: Array) -> void:
 		Gallery.add_collision(node,packet.batches[0])
 		_add_contact(land,packet.land_faces)
 		if lanes: _add_contact(lanes,packet.lane_faces)
-		if not packet.trunks.is_empty():
+		if not packet.trunks.is_empty() or not packet.line[0].is_empty():
 			var woods := StaticBody3D.new()
 			woods.collision_layer = 2
 			woods.collision_mask = 0
@@ -320,6 +402,10 @@ func _install(spec: Array) -> void:
 				var owner_id := woods.create_shape_owner(woods)
 				woods.shape_owner_add_shape(owner_id,_trunk_shape)
 				woods.shape_owner_set_transform(owner_id,Transform3D(Basis.IDENTITY,trunk))
+			for pole: Array in packet.line[0]:
+				var owner_id := woods.create_shape_owner(woods)
+				woods.shape_owner_add_shape(owner_id,_pole_shape)
+				woods.shape_owner_set_transform(owner_id,(pole[0] as Transform3D).translated(Vector3.UP*3.5))
 			node.add_child(woods)
 	packet.timings.collision = Time.get_ticks_usec()-contacts
 	for loc: Vector3 in packet.lamps:
@@ -367,6 +453,9 @@ func _populate(node: Node3D, packet: Dictionary, split: bool) -> void:
 		point.y = ground_height(point.x,point.z)
 		if stop == camp_id(): _story_camp(node,batches,rng)
 		elif stop.begins_with("event:"): _encounter(node,batches,stop,point-node.position,rng)
+		elif stop.begins_with("rest:"):
+			var rest := RestSite.new()
+			rest.build(self,node,stop,point-node.position)
 		else: _shelter(node,batches,stop,point-node.position,steps)
 	if not packet.far:
 		for junction: String in packet.junctions: _fork_signs(node,batches,junction)
@@ -375,9 +464,23 @@ func _populate(node: Node3D, packet: Dictionary, split: bool) -> void:
 		var layout := station_transform(number)
 		var anchor := layout.origin
 		anchor.y = ground_height(anchor.x,anchor.z)
-		var site = StopSite.create(self,node,anchor-node.position)
-		site.basis = layout.basis
-		site.queue_landmark(steps,graph.station_name(route,number),route,number)
+		if graph.compact_station(route,number):
+			var post := CompactPost.new()
+			post.world = self
+			post.transform = Transform3D(layout.basis,anchor-node.position)
+			node.add_child(post)
+			post.queue_post(steps,route,number)
+		else:
+			var site = StopSite.create(self,node,anchor-node.position)
+			site.basis = layout.basis
+			site.queue_landmark(steps,graph.station_name(route,number),route,number)
+		if _signal_route and Signals.belongs(number,trip.north):
+			var signal_site := Signals.new()
+			signal_site.name = "SignalSite"
+			signal_site.world = self
+			signal_site.transform = Transform3D(layout.basis,anchor-node.position)
+			node.add_child(signal_site)
+			signal_site.queue_signal(steps,number)
 	packet.timings.sites = 0
 	_build_sites(node,packet,split,steps,stop_start)
 
@@ -426,7 +529,9 @@ func _mount(node: Node3D, packet: Dictionary) -> void:
 	var mount_start := Time.get_ticks_usec()
 	_display(node,packet.batches)
 	_display(node,packet.plants,plant_material)
+	_display(node,packet.line,null,Models.POLE)
 	add_child(node)
+	_band_dirty = true
 	packet.timings.mount = Time.get_ticks_usec()-mount_start
 
 	var costs: Dictionary = packet.timings
@@ -447,8 +552,10 @@ func _environment(distance: float, hour: float, car_x: float, game_day: int, hea
 	day_cycle.sync(hour,game_day,environment_sample)
 	road_material.set_shader_parameter("wetness",environment_sample.wetness)
 	var daylight := smoothstep(-.05,.08,sun.basis.z.y)
-	plant_material.set_shader_parameter("seasons",RegionSampler.Profiles.seasons(game_day+hour/24.0))
-	plant_material.set_shader_parameter("daylight",daylight)
+	var season := RegionSampler.Profiles.seasons(game_day+hour/24.0)
+	for material in [plant_material,rooted_material]:
+		material.set_shader_parameter("seasons",season)
+		material.set_shader_parameter("daylight",daylight)
 	ambience.sync(environment_sample,daylight,is_visible_in_tree())
 	last_weather = environment_sample.weather
 	last_game_day = game_day
@@ -527,16 +634,22 @@ func _fork_signs(node: Node3D,b: Array,junction: String) -> void:
 		var arrow := "↑"
 		if absf(turn) >= 60: arrow = "→" if turn>0 else "←"
 		elif absf(turn) >= 14: arrow = "↗" if turn>0 else "↖"
-		lines.append(arrow+"  "+tr(graph.edge_name(exit_id)))
-	_put(b,0,p-Vector3.UP*1.05,Vector3(0.16,2.5,0.2),Color("846646"),yaw)
-	_put(b,0,p,Vector3(4.7,1.35,0.14),Color("315e56"),yaw)
+		var details := graph.branch_info(exit_id,junction,last_route)
+		var distance := tr("%d м") % roundi(details.meters) if details.meters<1000 else tr("%.1f км") % (details.meters/1000.0)
+		lines.append("%s  %s  %s · %s" % [arrow,tr(details.name),distance,tr(details.hint)])
+	var board_height := maxf(1.35,lines.size()*.48+.20)
+	_put(b,0,p-Vector3.UP*1.18+forward*.13,Vector3(.16,2.45,.14),Color("846646"),yaw)
+	_put(b,0,p,Vector3(4.7,board_height,0.14),Color("315e56"),yaw)
 	var label := Label3D.new()
 	label.double_sided = false
 	label.position = p-forward*0.09
 	label.rotation.y = yaw
 	label.text = "\n".join(lines)
 	label.font_size = 46
-	label.pixel_size = 0.007
+	var widest := 1.0
+	for line in lines:
+		widest = maxf(widest,ThemeDB.fallback_font.get_string_size(line,HORIZONTAL_ALIGNMENT_LEFT,-1,label.font_size).x)
+	label.pixel_size = minf(.007,4.4/widest)
 	label.outline_size = 0
 	node.add_child(label)
 
@@ -564,6 +677,7 @@ func _encounter(node: Node3D,b: Array,id: String,p: Vector3,_rng: RandomNumberGe
 			var chassis := p+Vector3(2.4,0.65,0)
 			if event and event.id==&"abandoned_van":
 				target = _block(node,chassis+Vector3.UP*.43,Vector3(1.76,1.96,3.8),"encounter")
+				preload("res://scripts/items/siphon.gd").mark(self,b,target,chassis+Vector3(-.87,.22,.71))
 				_put(b,0,chassis+Vector3(0,1.02,.52),Vector3(1.72,1.4,2.82),Color("9b7557"))
 				_put(b,0,chassis+Vector3(-.875,.6,1),Vector3(.035,.31,.43),Color("eae0ca"))
 			else:
@@ -628,14 +742,23 @@ func _story_camp(node: Node3D,b: Array,_rng: RandomNumberGenerator) -> void:
 		_block(node,tent,Vector3(2,2.5,2),"tent")
 		_put(b,0,tent+Vector3(0,-1.15,1.4),Vector3(.85,.2,1.4),Color("6d8984"))
 
-func _display(node: Node3D, batches: Array, material: ShaderMaterial = null) -> void:
+func _display(node: Node3D, batches: Array, material: ShaderMaterial = null, offset := 0) -> void:
 	for i in batches.size():
 		if batches[i].is_empty():
 			continue
 		var inst: MultiMeshInstance3D = _take("batch")
+		var shape := i+offset
 		inst.layers |= Practical.SCENERY
 		inst.material_override = material
-		inst.multimesh = _batch(shapes[i],batches[i],material!=null)
+		# The GLB importer builds simplified meshes. Keep the nearest strip
+		# detailed, then switch the more distant stands before the horizon.
+		inst.lod_bias = 1.0
+		if shape in [Models.PINE,Models.BUSH,Models.SCRUB]:
+			inst.material_override = rooted_material
+			inst.lod_bias = .18
+		if shape==Models.POLE: inst.material_override = _pole_material
+		inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if shape==Models.WIRE else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		inst.multimesh = _batch(shapes[shape],batches[i],material!=null)
 		node.add_child(inst)
 
 func _block(parent: Node3D, point: Vector3, size: Vector3, action := "") -> StaticBody3D:
@@ -718,6 +841,19 @@ func _build_rain() -> void:
 
 func _process(delta: float) -> void:
 	_pump_stream()
+	if trip and is_instance_valid(_car): _party.sync(self,_car)
+	_signals.sync(self,_car)
+	if _band_dirty:
+		_band_dirty = false
+		var first: Node3D
+		var last: Node3D
+		for index: int in chunks:
+			var chunk: Node3D = chunks[index]
+			if not chunk.is_inside_tree(): continue
+			if first==null or chunk.position.z<first.position.z: first = chunk
+			if last==null or chunk.position.z>last.position.z: last = chunk
+		_north_band.sync(first,true,world_seed)
+		_south_band.sync(last,false,world_seed)
 	if rain.visible:
 		rain_time = fposmod(rain_time + delta * (2.1 if environment_sample.get("snowfall",0.0)>0.05 else 9.0), 3.0)
 		rain.position.y = ground_height(rain.position.x,rain.position.z)-rain_time

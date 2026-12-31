@@ -1,11 +1,12 @@
 extends "res://tests/camp_drive.gd"
 ## Render at 24 fps with --write-movie. Each video frame advances one game tick.
-const OUTPUT := "res://dist/light-driver/after"
+var OUTPUT := "user://driver-capture" if "--isolated" in OS.get_cmdline_user_args() else "res://dist/light-driver/after"
 const STEP := 1.0 / 24
 
 func frames(count: int) -> void:
 	for frame in count:
 		game._physics_process(STEP)
+		game.trail._physics_process(STEP)
 		await process_frame
 
 func shot(label: String) -> void:
@@ -21,15 +22,16 @@ func tab() -> void:
 	event.pressed = false
 	game._input(event)
 
-func field_choice(id: String) -> void:
-	tab()
+func use_held(slot: Key) -> void:
+	var key := InputEventKey.new()
+	key.physical_keycode = slot
+	key.pressed = true
+	game._input(key)
 	await frames(5)
-	var key := "action_" + id
-	for button: Button in game.field_menu.entries.find_children("*","Button",true,false):
-		if button.get_meta("focus_key","") == key:
-			button.pressed.emit()
-			return
-	require(false, "Menu action " + id)
+	var use := InputEventMouseButton.new()
+	use.button_index = MOUSE_BUTTON_LEFT
+	use.pressed = true
+	game._input(use)
 
 func walk_segment(destination: Vector3) -> void:
 	for frame in 340:
@@ -46,7 +48,11 @@ func scenario() -> void:
 	game.journey.route_seed = 107
 	game.journey.meals = 1
 	game.journey.hydration = 50
+	var bag = game.journey.inventory
+	bag.assign_slot(bag.first("water"),0)
+	bag.assign_slot(bag.first("meals"),1)
 	game.begin()
+	game.trail.set_physics_process(false)
 	game.set_quality(1,false)
 	car.set_process_unhandled_input(false)
 	car.cockpit = false
@@ -86,17 +92,21 @@ func scenario() -> void:
 	tab()
 	tab()
 	require(game.journey.water == water and car.driver.active_action.is_empty(), "Cancel TAB consumes nothing")
-	await field_choice("drink")
-	if not require(game.page.is_empty() and car.driver.active_action == "drink" and game.journey.water == water-1,"TAB drinks once and closes"): return
+	await use_held(KEY_1)
+	if not require(game.page.is_empty() and car.driver.active_action == "drink" and game.journey.water == water,"Begin drinking from belt"): return
 	await frames(18)
+	require(is_instance_valid(game.trail._liquid) and game.trail._liquid.scale.y<.8 and not game.trail._cap.visible, "Bottle opens and water level drops")
 	await shot("driver-drink")
 	await frames(23)
+	if not require(game.journey.water==water-1,"Finish one drink"): return
 	var meals: int = game.journey.meals
-	await field_choice("eat")
-	if not require(game.page.is_empty() and car.driver.active_action == "eat" and game.journey.meals == meals-1,"TAB eats once and closes"): return
+	await use_held(KEY_2)
+	if not require(game.page.is_empty() and car.driver.active_action == "eat" and game.journey.meals == meals,"Begin eating from belt"): return
 	await frames(18)
+	require(is_instance_valid(game.trail._serving) and game.trail._serving.scale.x<game.trail._portion_size.x, "Soup diminishes inside unchanged pot")
 	await shot("driver-eat")
 	await frames(23)
+	if not require(game.journey.meals==meals-1,"Finish one meal"): return
 	var fire: Vector3 = game.world.camp.global_position + Vector3.UP*.38
 	await walk_segment(car.to_global(Vector3(2.2,0,3.2)))
 	await walk_segment(car.to_global(Vector3(-2.4,0,3.2)))

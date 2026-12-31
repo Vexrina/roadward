@@ -1,0 +1,11 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/rest_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+title = "Стол у дороги"
+hint = "провизия"
+action = "Прочесть записку и забрать сухари"
+reply = "«Поделись с тем, кто придёт следом». В свёртке ещё остались сухари."
+item = "rusks"

@@ -66,6 +66,9 @@ var background: Array[Node3D] = []
 var sign_panel: StaticBody3D
 var sign_lamps: MeshInstance3D
 var sign_light: OmniLight3D
+var _drawer: Node3D
+var _pass_labels: Array[Label3D] = []
+var _last_report := -1
 var builder
 var footpaths := preload("res://scripts/prival/footpaths.gd").new()
 var post_heights := {}
@@ -186,7 +189,7 @@ func _bind(body: StaticBody3D, id: String, title: String, verb: String):
 	if old: old.free()
 	var component := TownTarget.new()
 	component.name = "InteractionTarget"
-	component.kind = "prival"
+	component.kind = "stove" if id == "stove" else "prival"
 	component.town_id = id
 	component.title = title
 	component.verb = verb
@@ -201,6 +204,65 @@ func _board(id: String, title: String, verb: String, xz: Vector2, width := 1.4):
 	for side in [-1,1]:
 		builder.wall_label(p+Vector3(0,1.55,side*0.098),0. if side==1 else PI,title,0.0038)
 	return _object(builder,p+Vector3.UP*1.55,Vector3(width,0.72,0.2),id,title,verb)
+
+func _family_box() -> void:
+	var base := local_ground(Vector2(38.1,13))
+	builder.box(base+Vector3.UP*.73,Vector3(.158,1.46,.158),WOOD,true)
+	var unit = Site.create(world,builder,base+Vector3.UP*1.55)
+	# Face the path from the square. The drawer, lettering and collider
+	# share one transform, including on the approach from the family door.
+	unit.rotation.y = -PI/2
+	_object(unit,Vector3.ZERO,Vector3(1.16,.727,.393),"home","Дом семьи","Прочитать письмо")
+	unit.box(Vector3.ZERO,Vector3(1.15,.72,.39),BLUE)
+	unit.box(Vector3.UP*.39,Vector3(1.27,.087,.52),METAL.darkened(.44))
+	for side in [-1,1]:
+		unit.box(Vector3(0,.204,.2*side),Vector3(.83,.045,.02),METAL.darkened(.62))
+		unit.wall_label(Vector3(0,.044,.206*side),0. if side==1 else PI,"Дом семьи",.0036)
+		unit.box(Vector3(.422,-.031,.204*side),Vector3(.082,.097,.022),PALE)
+		unit.box(Vector3(.422,-.039,.219*side),Vector3(.022,.048,.014),METAL.darkened(.68))
+	unit.finish()
+	_drawer = Node3D.new()
+	_drawer.name = "KeyDrawer"
+	_drawer.position = Vector3(0,-.213,0)
+	unit.add_child(_drawer)
+	var tray := [[],[],[]]
+	world._put(tray,0,Vector3.DOWN*.056,Vector3(.97,.035,.418),WOOD)
+	for side in [-1,1]:
+		world._put(tray,0,Vector3(0,0,.191*side),Vector3(.97,.147,.036),WOOD)
+		world._put(tray,0,Vector3(.468*side,0,0),Vector3(.034,.147,.361),WOOD)
+		world._put(tray,0,Vector3(0,0,.219*side),Vector3(.258,.055,.039),PALE)
+	world._put(tray,0,Vector3(-.097,-.022,.028),Vector3(.461,.036,.218),CREAM,.08)
+	world._put(tray,2,Vector3(-.112,.005,.075),Vector3(.092,.036,.084),RED)
+	world._display(_drawer,tray)
+	# Dried leaves blown against the base of the letter box.
+	for i in 16:
+		var offset := Vector2.from_angle(i*2.39)*(.41+.074*(i%7))
+		var leaf := local_ground(Vector2(38.1,13)+offset)
+		world._put(builder.batches,2,leaf+Vector3.UP*.014,Vector3(.079,.014,.139),[PALE,RED,WOOD][i%3],i*.8)
+
+func _pass_board() -> void:
+	var top := local_ground(Vector2(30,18))+Vector3.UP*2.121
+	builder.box(top,Vector3(2.31,.418,.191),METAL.darkened(.42))
+	for side in [-1,1]:
+		var label := Label3D.new()
+		label.position = top+Vector3(0,0,.102*side)
+		label.rotation.y = 0. if side==1 else PI
+		label.font_size = 34
+		label.pixel_size = .00495
+		label.outline_size = 0
+		builder.add_child(label)
+		_pass_labels.append(label)
+
+func _refresh_board(day: int,hour: float) -> void:
+	var minute := day*1440.+hour*60.
+	var quarter := floori(minute/15.)
+	if quarter==_last_report: return
+	_last_report = quarter
+	var sample: Dictionary = journey.PrivalAct.pass_weather_at(journey,minute)
+	var snow: bool = sample.snowfall>0 or sample.forecast_weather in ["Снег","Метель"]
+	for label in _pass_labels:
+		label.text = tr("ПЕРЕВАЛ  %+.0f °C")%sample.temperature_c + (tr("   СНЕГ") if snow else "")
+		label.modulate = Color("#ffc985") if sample.temperature_c<2. or snow else CREAM
 
 func _station_track() -> void:
 	# A short freight siding links the platform to the goods shed to the east.
@@ -225,9 +287,10 @@ func _fixtures() -> void:
 	builder.box(mast+Vector3.UP*7.91,Vector3(3.2,0.07,0.08),METAL)
 	for x in [-1,0,1]:
 		builder.box(mast+Vector3(x,7.95,0),Vector3(0.052,0.06,1.28+0.12*x),METAL)
-	_board("home","Дом семьи","Прочитать письмо",Vector2(38.1,13))
+	_family_box()
 	_board("post","Приём писем","Проверить почту",Vector2(20.3,18.8))
 	_board("square","Площадь Привала","Посмотреть расписание",Vector2(30,18))
+	_pass_board()
 	var footing := local_ground(Vector2(13.5,6.1))
 	builder.box(footing+Vector3.UP*0.72,Vector3(0.16,1.44,0.17),WOOD,true)
 	sign_panel = _object(builder,footing+Vector3.UP*1.55,Vector3(2.35,0.74,0.19),
@@ -329,6 +392,7 @@ func _people() -> void:
 func update_hour(hour: float) -> void:
 	var period := Schedule.period(hour)
 	var day: int = journey.game_day()
+	_refresh_board(day,hour)
 	var walking := fposmod(hour-5,6)>6-Schedule.WALK_HOURS
 	if moving or walking or period!=current_period or day!=current_day:
 		current_period = period
@@ -342,7 +406,11 @@ func update_hour(hour: float) -> void:
 		actor.set_physics_process(active)
 	var act = journey.prival_act
 	if act is Dictionary:
-		_set_present("crate",not act.get("cargo",false))
+		_drawer.position.z = .29 if act.get("cache",false) else 0.
+		targets.home.verb = "Прочитать письмо"
+		if act.get("home",false):
+			targets.home.verb = "Открыть тайник" if act.get("key",false) and not act.get("cache",false) else "Осмотреть ящик"
+		_set_present("crate",not act.get("cargo",false) and not act.get("delivered",false))
 		var repaired: bool = act.get("sign",0)==4
 		if sign_lamps.visible!=repaired:
 			sign_lamps.visible = repaired

@@ -1,0 +1,10 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/rest_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+title = "Памятный знак"
+hint = "история"
+action = "Оставить запись в тетради"
+reply = "«В половодье мост ушёл под воду. Мы возили почту на лодке, пока не вернулась дорога»."

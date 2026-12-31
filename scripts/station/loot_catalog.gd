@@ -5,7 +5,10 @@ const ItemDef := preload("res://scripts/items/item_def.gd")
 const RECORDS := ["Дорога на север", "Ночной дождь", "Степь", "Костёр", "Заброшенная станция", "Северное сияние", "Маленький город", "Пустыня", "Дождь по крыше", "Старый друг",
 	"Поезд на восток", "Суховей", "Лесное озеро", "Сентябрь", "Медный блюз", "Шёпот трав",
 	"Пока все спят", "Колёса и звёзды", "Полдень в Привале", "По следам метели", "Клуб у вокзала",
-	"Морская почта", "Лисья тропа", "Обратно домой"]
+	"Морская почта", "Лисья тропа", "Обратно домой",
+	"The First Small Turning", "The Hour of the Wolf"]
+# Append-only indices: 0.6 saves identify individual copies by format@index.
+const STARTER_RECORDS := ["disc@24", "cassette@25"]
 
 # The first value is the label in the pack. The second selects placement,
 # appearance and use. Stable English keys are part of the save format.
@@ -33,10 +36,10 @@ const ITEMS := {
 	"disc": ["Компакт-диск", "music"], "cassette": ["Кассета", "music"],
 }
 const TAGS := {
-	"food":["shelf","crate","awning","trunk"], "forage":["bushes","crate","awning"],
-	"drink":["shelf","crate","awning","trunk"], "material":["crate","trunk","awning"],
-	"part":["crate","trunk","shelf"], "tool":["crate","trunk","awning"],
-	"keepsake":["shelf","trunk"], "clothes":["crate","awning","trunk"], "music":["media_rack"]
+	"food":["shelf","crate","awning","trunk","counter"], "forage":["bushes","crate","awning","window"],
+	"drink":["shelf","crate","awning","trunk","window","counter"], "material":["crate","trunk","awning","floor"],
+	"part":["crate","trunk","shelf","counter","floor"], "tool":["crate","trunk","awning","floor"],
+	"keepsake":["shelf","trunk","window","counter"], "clothes":["crate","awning","trunk","floor"], "music":["media_rack"]
 }
 const LOCAL := {
 	"Гараж":["tool","part","material"], "Заправка":["part","drink","food"],

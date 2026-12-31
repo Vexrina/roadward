@@ -6,12 +6,14 @@ const Bindings := preload("res://scripts/ui/bindings.gd")
 const Icons := preload("res://scripts/items/icons.gd")
 const Kitchen := preload("res://scripts/items/kitchen.gd")
 const Stack := preload("res://scripts/items/item_stack.gd")
+const PackPanel := preload("res://scripts/ui/pack_panel.gd")
+const Journal := preload("res://scripts/ui/field_journal.gd")
 const Driver := preload("res://scenes/driver/driver.tscn")
 const RouteMap = preload("res://scripts/ui/route_map.gd")
 const Album = preload("res://scripts/ui/photo_album.gd")
 const TABS := {
 	"backpack":"Рюкзак", "map":"Карта", "journal":"Дневник", "craft":"Крафт",
-	"clothing":"Экипировка", "collections":"Коллекции", "pet":"Питомец"
+	"clothing":"Одежда", "collections":"Коллекции", "pet":"Питомец"
 }
 const COLLECTIONS := {"records":"Музыкальные записи", "badges":"Значки", "memories":"Воспоминания", "photos":"Фотографии"}
 const INK := Color("#372e23")
@@ -29,7 +31,7 @@ var tab_buttons := {}
 var scroller := ScrollContainer.new()
 var handwriting := preload("res://scripts/ui/journal_font.tres")
 var selected := 0
-var _belt := PackedInt32Array([0,0,0,0])
+var _belt := PackedInt32Array()
 var shop_open := false
 var _fullscreen := false
 var _old_rect: Rect2
@@ -46,6 +48,8 @@ const CHOP_HINT := "Нарезать · удерживайте кнопку"
 
 func setup(owner_game: Node, initial_tab: String = "backpack") -> void:
 	game = owner_game
+	_old_rect = game.card.get_rect()
+	_belt.resize(Stack.BELT_SIZE)
 	get_viewport().size_changed.connect(_resize)
 	add_theme_constant_override("separation", 8)
 	navigation.add_theme_constant_override("h_separation", 4)
@@ -61,7 +65,7 @@ func setup(owner_game: Node, initial_tab: String = "backpack") -> void:
 	paper.add_child(scroller)
 	scroller.follow_focus = true
 	scroller.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroller.custom_minimum_size.y = minf(270.0, get_viewport_rect().size.y * 0.39)
+	_resize()
 	entries.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	entries.add_theme_constant_override("separation", 7)
 	scroller.add_child(entries)
@@ -85,26 +89,37 @@ func _register(key: String, control: Control) -> void:
 
 func _resize() -> void:
 	var size_px := get_viewport_rect().size
-	if _fullscreen:
-		game.card.position = Vector2(12,12)
-		game.card.size = size_px - Vector2(24,24)
-		scroller.custom_minimum_size.y = maxf(120,size_px.y - 218)
-	else:
-		scroller.custom_minimum_size.y = minf(270,size_px.y * 0.39)
-	if is_instance_valid(map_view): map_view.custom_minimum_size.y = scroller.custom_minimum_size.y - 44
+	var bounds := size_px - Vector2(24,24)
+	if not _fullscreen: bounds = bounds.min(Vector2(868,680))
+	scroller.custom_minimum_size.y = maxf(135, bounds.y - (191 if bounds.x < 790 else 151))
+	game.card.position = (size_px - bounds) * 0.5
+	game.card.size = bounds
+	if is_instance_valid(map_view): map_view.custom_minimum_size.y = _map_height()
+
+func _map_height() -> float:
+	var heading := 44.
+	if game.world.prival_enabled and is_instance_valid(_controls.get("prival_map")):
+		heading += _controls.prival_map.get_combined_minimum_size().y + entries.get_theme_constant("separation")
+	return maxf(90.,scroller.custom_minimum_size.y - heading)
 
 func _set_fullscreen(value: bool) -> void:
 	if value == _fullscreen: return
-	if value: _old_rect = game.card.get_rect()
 	_fullscreen = value
-	if not value:
-		game.card.position = _old_rect.position
-		game.card.size = _old_rect.size
-		game.card.set_deferred("size",_old_rect.size)
 	_resize()
 
 func _exit_tree() -> void:
-	if _fullscreen and is_instance_valid(game.card): _set_fullscreen(false)
+	if is_instance_valid(game) and is_instance_valid(game.card):
+		game.card.position = _old_rect.position
+		game.card.size = _old_rect.size
+		# The scroller still contributes to the minimum height while the
+		# field menu is exiting. Restore the smaller panel after layout.
+		if game.card.size!=_old_rect.size:
+			_restore_card.call_deferred(game,_old_rect)
+
+static func _restore_card(owner_game, previous: Rect2) -> void:
+	if not is_instance_valid(owner_game) or owner_game.page in ["field","navigator"]: return
+	if is_instance_valid(owner_game.card) and owner_game.card.position==previous.position:
+		owner_game.card.size = previous.size
 
 func _button(caption: String, key: String, callback: Callable, parent: Control) -> Button:
 	if not caption.is_empty(): caption = tr(caption)
@@ -187,6 +202,8 @@ func _process(delta: float) -> void:
 		game.take_action("kit/chop")
 
 func handle(event: InputEvent) -> bool:
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus is LineEdit and is_ancestor_of(focus): return false
 	if tab == "craft" and is_instance_valid(_hold_button) and _hold_button.is_inside_tree() and Bindings.matches(event,"rw_use"):
 		if event.is_pressed(): _begin_chop()
 		else: _cancel_chop()
@@ -194,7 +211,7 @@ func handle(event: InputEvent) -> bool:
 	var direction := 0
 	if event is InputEventKey and event.pressed and not event.echo:
 		var key: int = event.physical_keycode if event.physical_keycode else event.keycode
-		if tab == "backpack" and key >= KEY_1 and key <= KEY_4 and not Bindings.matches(event,"rw_field") and not Bindings.matches(event,"rw_menu"):
+		if tab == "backpack" and key >= KEY_1 and key < KEY_1 + Stack.BELT_SIZE and not Bindings.matches(event,"rw_field") and not Bindings.matches(event,"rw_menu"):
 			var uid := _belt[key-KEY_1]
 			if uid:
 				_choose_item(uid)
@@ -271,11 +288,15 @@ func _populate() -> void:
 			map_view = _existing("view")
 			if not map_view:
 				map_view = RouteMap.new()
-				map_view.custom_minimum_size.y = scroller.custom_minimum_size.y - 44
+				map_view.custom_minimum_size.y = _map_height()
 				_register("view",map_view)
 			update_map()
 		"journal":
-			_text(game.remote_journal if game.passenger else game.journey.journal_text())
+			var journal := _existing("notebook") as Journal
+			if not journal:
+				journal = Journal.new()
+				_register("notebook",journal)
+			journal.show_notes(game.remote_journal if game.passenger else game.journey.journal_text(),game.journey.north)
 		"craft":
 			_craft()
 		"clothing":
@@ -287,7 +308,7 @@ func _populate() -> void:
 				_text("Вы пока путешествуете без спутника.")
 			else:
 				_text(tr(game.journey.pet) + " · " + game.journey.RoadLife.pet_status(game.journey))
-				_action_buttons(game.object_actions("pet"))
+				_text("Подойдите к спутнику. Нажмите E, чтобы погладить, или удерживайте для выбора команды.")
 
 func _action_buttons(choices: Dictionary) -> void:
 	for id: String in choices:
@@ -366,82 +387,36 @@ func update_map() -> void:
 		map_view.set_navigation(trip.navigator_mode)
 	map_view.branch = game.remote_route if game.passenger else trip.route
 	map_view.destination = trip.destination
+	map_view.set_north(trip)
+	map_view.set_waybill(game.Act.waybill_pending(trip))
 	var edge: String = game.remote_segment if game.passenger else trip.segment_id
 	var visits: Dictionary = game.remote_visits if game.passenger else trip.stop_visits
 	var known: bool = game.remote_camp_known if game.passenger else trip.camp_stories.has(game.world.camp_id())
-	map_view.set_route(game.world.graph, game.car.global_position, game.car.rotation.y, edge, visits, known)
+	map_view.set_route(game.world.graph, game.car.global_position, game.car.rotation.y, edge, visits, known, trip.route_task)
 
 func _choose_item(uid: int) -> void:
 	selected = 0 if selected == uid else uid
 	refresh()
 
-func _item_grid(grid_key: String, occupied: PackedInt32Array, side: int) -> void:
-	var bag = game.journey.inventory
-	if not _existing(grid_key):
-		var grid := GridContainer.new()
-		grid.columns = side
-		_register(grid_key,grid)
-		for i in occupied.size():
-			var cell := _button("","%s_cell_%d"%[grid_key,i],Callable(),grid)
-			cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			cell.add_theme_constant_override("icon_max_width",21)
-			cell.add_theme_constant_override("h_separation",3)
-			cell.add_theme_font_size_override("font_size",13)
-			cell.clip_text = true
-			cell.custom_minimum_size.y = 29
-			cell.pressed.connect(func(): _choose_item(cell.get_meta("uid")))
-	for i in occupied.size():
-		var b: Button = _controls[grid_key].get_child(i)
-		var stack: Stack = bag.find(occupied[i]) if occupied[i] else null
-		if b.get_meta("uid",-1) != occupied[i]:
-			b.set_meta("uid",occupied[i])
-			b.disabled = not stack
-			b.toggle_mode = stack != null
-		var caption := "×%d"%stack.count if stack else ""
-		if grid_key == "belt": caption = str(i+1) + (" · "+caption if stack else "")
-		if b.text != caption: b.text = caption
-		var icon: Texture2D = Icons.item(stack.def.group) if stack else null
-		if b.icon != icon: b.icon = icon
-		var summary := stack.summary() if stack else ""
-		if b.tooltip_text != summary: b.tooltip_text = summary
-		if b.toggle_mode: b.set_pressed_no_signal(selected == occupied[i])
-
 func _backpack() -> void:
-	var bag = game.journey.inventory
-	var side: int = bag.pack_size()
-	_text(tr("На себе %.1f кг  ·  в машине %.1f кг") % [bag.carried_mass(),bag.cargo_mass()])
-	_item_grid("bag_%d"%side,bag.layout(side),side)
-	_belt.fill(0)
-	var slot := 0
-	for stack: Stack in bag.stacks:
-		if stack.place == "belt":
-			_belt[slot] = stack.uid
-			slot += 1
-	if slot:
-		_text(tr(bag.PLACES.belt))
-		_item_grid("belt",_belt,4)
-	var current: Stack = bag.find(selected)
+	var panel := _existing("pack_panel") as PackPanel
+	if not panel:
+		panel = PackPanel.new()
+		_register("pack_panel",panel)
+		panel.setup(self)
+	panel.refresh()
 	var available: Dictionary = game.object_actions("backpack")
-	if current:
-		_text(current.summary())
-		for key: String in available:
-			if key == "use_"+current.id or (key.begins_with("kit/") and key.get_slice("/",2).to_int() == selected):
-				_button(available[key],"selected_"+key,game.take_action.bind(key),entries)
-	if not current: _text("Выберите ячейку или предмет в списке.")
-	for stack: Stack in bag.stacks:
-		if stack.place in ["pack","hand","belt","legacy"]:
-			_button(stack.summary(),"stack_%d"%stack.uid,_choose_item.bind(stack.uid),entries)
-		elif bag.cabin_storage(stack.place):
-			var caption: String = tr(bag.PLACES[stack.place])+" · "+stack.summary()
-			_button(caption,"stack_%d"%stack.uid,_choose_item.bind(stack.uid),entries)
-	_text(game.remote_pack if game.passenger else game.pack_text())
+	for id in ["forecast","photo","rescue"]:
+		if available.has(id): _button(available[id],"action_"+id,game.take_action.bind(id),entries)
 	var trip = game.journey
+	_text(trip.needs_text())
+	_text(tr("Монеты ×%d · Жетоны ×%d · Доверие %d") % [trip.coins,trip.tokens,trip.reputation])
+	if trip.parcel_destination >= 0: _text(tr("Посылка до остановки №%d") % trip.parcel_destination)
+	var cargo: String = game.Act.cargo_text(trip)
+	if cargo: _text(cargo)
+	if trip.field_pack_slots(): _text(trip.field_pack_text())
 	_text(tr("Шины · %s · норма %.2f бар") % [tr(trip.TIRE_NAMES[trip.tire_type]),trip.vehicle_config.tire_pressure_bar],true)
-	for wheel in [0,2,1,3]:
-		_text(trip.wheel_status(wheel))
-	for id: String in available:
-		if not id.begins_with("kit/") and not id.begins_with("use_"):
-			_button(available[id],"action_"+id,game.take_action.bind(id),entries)
+	for wheel in [0,2,1,3]: _text(trip.wheel_status(wheel))
 
 func _toggle_shop() -> void:
 	shop_open = not shop_open
@@ -453,24 +428,32 @@ func _craft() -> void:
 	choices.erase("cook")
 	var status := Kitchen.status(game.journey)
 	if status: _text(status)
+	if game.journey.inventory.cooking.has("places"):
+		var point: Vector3 = game.car.to_global(game.car._walk_pos) if game.car.on_foot else game.car.global_position
+		_text(Kitchen.guidance(game.journey,point))
 	if game.journey.inventory.carrying_fuel(): _text("Перед готовкой оставьте канистру в машине.")
 	var goods := {}
 	for id: String in choices.keys():
 		if id.begins_with("kit/buy/"):
 			goods[id] = choices[id]
 			choices.erase(id)
+		elif id.begins_with("kit/start/") or id == "tea":
+			choices.erase(id)
 	if goods and not status:
 		_button("Вернуться к рецептам" if shop_open else "Прилавок · продукты и снаряжение","market",_toggle_shop,entries)
 		if shop_open:
 			_action_buttons(goods)
 			return
-	if choices.is_empty(): _text("Сейчас нет доступных рецептов.")
 	_action_buttons(choices)
 	if not status:
+		_text(tr("Возьмите в руку пассатижи, напильник, шило или отвёртки и нажмите ЛКМ или RT, чтобы собрать запчасть."))
 		_text("Книга рецептов",true)
+		_text("Чтобы начать готовить, подойдите к костру, печи или столешнице и выберите «Готовить».")
 		for id: String in Kitchen.recipes():
 			var recipe: Kitchen.Recipe = Kitchen.recipes()[id]
-			_text(tr("%s · %s · %d мин\n%s") % [game.Catalog.label(id),tr(Kitchen.TOOLS[recipe.utensil]),recipe.minutes,Kitchen.ingredients(recipe)])
+			var route := Kitchen.route_label(recipe)
+			var title: String = game.Catalog.label(id) + (" · "+route if route else "")
+			_text(tr("%s · %s · %d мин\n%s") % [title,tr(Kitchen.TOOLS[recipe.utensil]),recipe.minutes,Kitchen.ingredients(recipe)])
 
 static func mannequin(frame: SubViewportContainer) -> Node:
 	frame.custom_minimum_size.y = 156

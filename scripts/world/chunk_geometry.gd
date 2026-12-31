@@ -1,7 +1,10 @@
 extends Node3D
 
+const North := preload("res://scripts/story/northern_route.gd")
+
 const Stable := preload("res://scripts/world/stable_hash.gd")
 const Gallery := preload("res://scripts/world/road_gallery.gd")
+const Models := preload("res://scripts/world/roadside_models.gd")
 const JunctionMesh := preload("res://scripts/world/junction_mesh.gd")
 const RouteGraph := preload("res://scripts/world/route_graph.gd")
 const RegionSampler := preload("res://scripts/world/region_sampler.gd")
@@ -67,6 +70,12 @@ func _road_cover(xz: Vector2, edge_id: String, region: Dictionary) -> Dictionary
 		var share: float = profile.secondary_surfaces[surface]*mix_amount*cover.gravel
 		cover.gravel -= share
 		cover[surface] = cover.get(surface,0.0)+share
+	# Forest shortcuts retain an earth track even in predominantly paved
+	# districts. Their wetter surface affects the actual tyre contact model.
+	if graph.road_class(edge_id)=="forest":
+		var track: float = cover.gravel*.48
+		cover.gravel -= track
+		cover["dirt"] = cover.get("dirt",0.0)+track
 	return cover
 
 func route_at(point: Vector3, previous := "") -> String:
@@ -85,7 +94,7 @@ func camp_position() -> Vector3:
 
 func stop_at(point: Vector3, edge_id: String) -> String:
 	# A visitor can reach the same clearing from either road or on foot.
-	var candidates: Array = graph.local_edges(point,30,false)
+	var candidates: Array = graph.local_edges(point,72,false)
 	if not candidates.has(edge_id): candidates.append(edge_id)
 	for edge: String in candidates:
 		for id: String in graph.edge_stops.get(edge,[]):
@@ -187,6 +196,8 @@ func _design_height(p: Vector3) -> float:
 	return (8+38*waves*waves+alpine*78)*smoothstep(45,340,radius)
 
 func station_transform(number: int) -> Transform3D:
+	# The authored forecourt shares fixed coordinates with Prival's streets.
+	if number==0: return Transform3D.IDENTITY
 	if _stations.has(number): return _stations[number]
 	var center := graph.highway_node(number*2)
 	var edge := graph.legacy_edge(center,"main")
@@ -233,13 +244,18 @@ func _grid_height(ix: int,iz: int) -> float:
 	var sector := Vector2i(floori(x/125),floori(z/125))
 	if not _stop_pads.has(sector):
 		var pads: Array[Vector3] = []
+		var lay_bys: Array[Vector3] = []
 		var center := Vector3(sector.x*125+62.5,0,sector.y*125+62.5)
 		for edge: String in graph.local_edges(center,165,false):
 			for id: String in graph.edge_stops.get(edge,[]):
 				var place: Vector3 = graph.stops[id]
-				if center.distance_squared_to(place) < 165*165: pads.append(place)
-		_stop_pads[sector] = pads
-	for pad: Vector3 in _stop_pads[sector]:
+				if center.distance_squared_to(place)>=165*165: continue
+				if id.begins_with("rest:"):
+					place.y = _design_height(graph.curves[edge].get_closest_point(place))-.45
+					lay_bys.append(place)
+				else: pads.append(place)
+		_stop_pads[sector] = [pads,lay_bys]
+	for pad: Vector3 in _stop_pads[sector][0]:
 		d = Vector2(pad.x-x,pad.z-z).length()
 		if d < 67:
 			h = lerpf(_design_height(pad),h,smoothstep(29,67,d))
@@ -247,6 +263,11 @@ func _grid_height(ix: int,iz: int) -> float:
 	var point := Vector3(x,0,z)
 	var region := _grid_region(x,z)
 	var falloff: float = region.formation_falloff_m*(1.0+region.mountains*.55)
+	# The wider departure fork opens a triangular meadow between its lanes.
+	# Feather the hillside there so the former lane cut isn't a sharp step.
+	var radius_from_town := Vector2(x,z).length()
+	if radius_from_town<350:
+		falloff = maxf(falloff,lerpf(85.0,42.0,smoothstep(220,350,radius_from_town)))
 	var nearest := falloff
 	var near_edge := ""
 	var formation := h
@@ -261,11 +282,16 @@ func _grid_height(ix: int,iz: int) -> float:
 			if edge.ends_with("/bridge"):
 				formation = minf(h,formation)
 	# Keep the departure forecourt level with its pump and doorway.
-	var cut_depth := lerpf(0.06,1.10,smoothstep(45,75,Vector2(x,z).length()))
+	var cut_depth := lerpf(0.06,1.10,smoothstep(28,66,radius_from_town))
 	if region.mountains>0 and nearest<falloff:
 		var rise := maxf(0,nearest-15)*.85
 		h = lerpf(h,clampf(h,formation-rise,formation+rise),region.mountains*(1-smoothstep(15,falloff,nearest)))
 	h = lerpf(formation-cut_depth,h,smoothstep(15,falloff,nearest))
+	# A pull-off shares its grade with the adjacent road. Keep its camp
+	# level and feather the driveway into the shoulder outside the lane.
+	for bay: Vector3 in _stop_pads[sector][1]:
+		d = Vector2(bay.x-x,bay.z-z).length()
+		if d<62: h = lerpf(h,bay.y,smoothstep(10,21,nearest)*(1-smoothstep(24,62,d)))
 	# A junction has a common road formation beneath its exterior shoulders.
 	# Bring the terrain grid up to this grade through the turning area, then
 	# feather it back to the usual deeper lane cut on the far approaches.
@@ -294,6 +320,21 @@ func _terrain_height(x: float,z: float) -> float:
 
 func water_depth(x: float,z: float) -> float:
 	return maxf(0,LAKE_LEVEL-ground_height(x,z))
+
+func can_fish(point: Vector3, direction: Vector3) -> bool:
+	var forward := Vector2(direction.x,direction.z).normalized()
+	if forward.is_zero_approx(): return false
+	for edge: String in graph.local_edges(point,75,false):
+		for id: String in graph.edge_stops.get(edge,[]):
+			if not id.begins_with("rest:angler:"): continue
+			var anchor: Vector3 = graph.stops[id]
+			var out: Vector3 = graph.curves[edge].get_closest_point(anchor).direction_to(anchor)
+			var offset := Vector2(anchor.x-point.x,anchor.z-point.z)+Vector2(out.x,out.z)*7.0
+			if offset.length()<17 and offset.dot(forward)>0 and absf(offset.cross(forward))<3: return true
+	for distance in range(2,19,2):
+		var target := Vector2(point.x,point.z)+forward*distance
+		if water_depth(target.x,target.y) >= 0.45: return true
+	return false
 
 func _terrain_mesh(origin: Vector3,index: int, step: int) -> Array:
 	var surface := SurfaceTool.new()
@@ -640,6 +681,7 @@ func _road(mesh: SurfaceTool, trim: SurfaceTool, origin: Vector3, index: int, id
 			if not batches.is_empty() and floori(-mid.z/CHUNK)==index and i>=4 and i+5<points.size():
 				if not Gallery.append_span(self,batches,origin,id,points,i,half,a,b,palette.id):
 					_roadside(batches,origin,id,i,half,bank,a,b,palette)
+					if i%4==0: _verge(origin,id,i,half,mid,points[i].direction_to(points[i+1]),palette)
 			for lane: Array in ROAD_STRIPS:
 				var l: int = lane[0]
 				var r: int = lane[1]
@@ -674,26 +716,95 @@ func _road(mesh: SurfaceTool, trim: SurfaceTool, origin: Vector3, index: int, id
 
 var _lamps := PackedVector3Array()
 var _posters := []
-var _plants := [[],[],[]]
+var _plants := [[],[],[],[],[],[]]
+var _line := preload("res://scripts/world/roadside_line.gd").new()
+var _young_trunks := PackedVector3Array()
 const POSTERS := ["Горячий хлеб у площади","Мастерская у переправы","Домашний чай","Северная почта"]
 
-func _plant(profile, species: String, shape: int, p: Vector3, size: Vector3, color: Color, yaw := 0.0, crown := false) -> void:
+func _plant(profile, species: String, shape: int, p: Vector3, size: Vector3, color: Color, yaw := 0.0, crown := false, groups: Array = _plants) -> void:
 	var year: Vector4 = profile.flora_seasons.get(species,Vector4.ONE)
 	var night: float = profile.flora_night.get(species,1.0)
 	# The opaque shader uses alpha to distinguish tree crowns from low vegetation.
 	color.a = .55+.45*night if crown else .45*night
 	var basis := Basis(Vector3.UP,yaw).scaled_local(size)
-	_plants[shape].append([Transform3D(basis,p),color,Color(year.x,year.y,year.z,year.w)])
+	groups[shape].append([Transform3D(basis,p),color,Color(year.x,year.y,year.z,year.w)])
+
+# Small irregular stands just beyond the shoulder. Use a separate seed so
+# road dressing never changes the generated forest, animals or stop rewards.
+func _verge(origin: Vector3, id: String, span: int, half: float, mid: Vector3, forward: Vector3, region: Dictionary) -> void:
+	if id.ends_with("/bridge") or id.ends_with("/river"): return
+	if mid.distance_squared_to(graph.highway_node(roundi(-mid.z/2500.0)*2))<72*72: return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = Stable.of(["verge",world_seed,id,span])
+	var profile = RegionSampler.Profiles.profile(RegionSampler.choose_region(region,rng.randf()))
+	var forest: bool = profile.flora in ["mixed","conifer"]
+	var dry: bool = profile.flora in ["grass","scrub"]
+	var right := forward.cross(Vector3.UP)
+	for side: int in [-1,1]:
+		if rng.randf()>(.81 if forest else .55): continue
+		var center := mid+forward*rng.randf_range(-6,6)+right*side*(half+rng.randf_range(8.7,13.7))
+		if _in_prival(center.x,center.z): continue
+		var clear := true
+		for road: String in graph.local_edges(center,90,false):
+			var curve: Curve3D = graph.curves[road]
+			if road!=id and center.distance_squared_to(curve.get_closest_point(center))<26*26:
+				clear = false
+				break
+			for stop: String in graph.edge_stops.get(road,[]):
+				var limit := 74.0 if graph.turnouts.has(stop) else 32.0
+				if center.distance_squared_to(graph.stops[stop])<limit*limit: clear = false
+		if not clear: continue
+		var count := rng.randi_range(2,5)
+		var pines := rng.randi_range(1,4) if forest and rng.randf()<.82 else 0
+		for k in count+pines:
+			var is_tree := k>=count
+			var out := rng.randf_range(4,14) if is_tree else rng.randf_range(-1.6,2.4)
+			var point := center+right*side*out+forward*rng.randf_range(-4.7,4.7)
+			var road: Curve3D = graph.curves[id]
+			if point.distance_to(road.get_closest_point(point))<half+SHOULDER+1: continue
+			point.y = _terrain_height(point.x,point.z)
+			if point.y<LAKE_LEVEL+.08: continue
+			var tint: Color = region.foliage.lightened(rng.randf_range(.43,.91))
+			var yaw := rng.randf_range(0,TAU)
+			if is_tree:
+				var h := rng.randf_range(.43,1.34)
+				var width := h*rng.randf_range(.66,1.18)
+				_plant(profile,profile.flora,Models.PINE,point-origin,Vector3(width,h,width),tint,yaw,true)
+				_young_trunks.append(point-origin+Vector3.UP*1.2)
+			else:
+				var kind := Models.SCRUB if dry or k%2==0 else Models.BUSH
+				var scale := rng.randf_range(.52,1.31)
+				_plant(profile,"scrub",kind,point-origin,Vector3(scale,scale*rng.randf_range(.67,1.13),scale),tint,yaw)
+
+const POST_OFFSET := 1.0
+
+# The first shoulder strip follows the road's crossfall before meeting the
+# terrain. Interpolate that exact strip, including its height, at the post foot.
+static func _post_foot(strip: Array, side: int) -> Vector3:
+	var inner: Vector3 = strip[2 if side==1 else 5]
+	return inner.lerp(strip[side],POST_OFFSET/(SHOULDER*.5))
+
+func _post(batches: Array, foot: Vector3, highway: bool, rail: bool, lamp: bool, yaw: float) -> void:
+	if lamp:
+		_put(batches,0,foot+Vector3.UP*2.6,Vector3(.14,5.2,.14),Color("585a54"))
+		_put(batches,0,foot+Vector3.UP*5.2,Vector3(.74,.22,.52),Color("ffe2aa"),yaw)
+		_lamps.append(foot+Vector3.UP*5)
+	else:
+		var paint := Color("dedbc9") if highway or rail else Color("8c735a")
+		_put(batches,0,foot+Vector3.UP*.48,Vector3(.15,.96,.15),paint)
+	_put(batches,0,foot+Vector3.UP*.78,Vector3(.16,.15,.16),Color("ba613e"))
 
 func _roadside(batches: Array, origin: Vector3, id: String, span: int, half: float, bank: float, a: Array, b: Array, region: Dictionary) -> void:
 	var highway := half>4
 	var side := 1 if bank>.0001 else 6
-	var base: Vector3 = (a[side]+b[side])*.5
+	var start := _post_foot(a,side)
+	var end := _post_foot(b,side)
+	var base := (start+end)*.5
 	if _in_prival(base.x,base.z): return
 	var flat := Vector3(base.x,0,base.z)
 	var rules: Dictionary = RegionSampler.Profiles.profile(region.id).roadside
 	var verge: Vector3 = (a[0 if side==1 else 7]+b[0 if side==1 else 7])*.5
-	var delta: Vector3 = b[side]-a[side]
+	var delta := end-start
 	var tangent := delta.normalized()
 	var radius := delta.length()/maxf(.00001,(a[2].direction_to(a[5]) as Vector3).angle_to(b[2].direction_to(b[5])))
 	var cliff := base.y-_terrain_height(verge.x,verge.z)>float(rules.rail_drop_m)
@@ -707,7 +818,7 @@ func _roadside(batches: Array, origin: Vector3, id: String, span: int, half: flo
 	var parking := false
 	for stop: String in graph.edge_stops.get(id,[]):
 		var away := flat.distance_to(graph.stops[stop])
-		if away<24: return
+		if away<24 or (stop.begins_with("rest:") and away<71): return
 		if not stop.begins_with("event:"):
 			distance = minf(distance,away)
 			parking = parking or (away<34 and stop.get_slice(":",0) in ["lookout","camp"])
@@ -729,17 +840,22 @@ func _roadside(batches: Array, origin: Vector3, id: String, span: int, half: flo
 	if rail:
 		var beam := Basis.looking_at(tangent,Vector3.UP).scaled_local(Vector3(.14,.28,delta.length()+.04))
 		batches[0].append([Transform3D(beam,base-origin+Vector3.UP*.88),Color("939da0")])
-	if marker or rail:
-		var paint := Color("dedbc9") if highway or rail else Color("8c735a")
-		_put(batches,0,base-origin+Vector3.UP*.48,Vector3(.15,.96,.15),paint)
-		_put(batches,0,base-origin+Vector3.UP*.78,Vector3(.16,.15,.16),Color("ba613e"))
-	if lamp:
-		_put(batches,0,edge+Vector3.UP*2.6,Vector3(.14,5.2,.14),Color("585a54"))
-		_put(batches,0,edge+Vector3.UP*5.2,Vector3(.74,.22,.52),Color("ffe2aa"),yaw)
-		_lamps.append(edge+Vector3.UP*5)
+	if marker or rail or lamp:
+		_post(batches,base-origin,highway,rail,lamp,yaw)
+		if highway and (marker or lamp):
+			var other_side := 7-side
+			var opposite := (_post_foot(a,other_side)+_post_foot(b,other_side))*.5
+			if not _in_prival(opposite.x,opposite.z):
+				var plan := Vector3(opposite.x,0,opposite.z)
+				var clear := true
+				for road: String in graph.local_edges(plan,15,false):
+					if road!=id and plan.distance_to(graph.curves[road].get_closest_point(plan))<_road_width(road)*.5+5:
+						clear = false
+						break
+				if clear: _post(batches,opposite-origin,true,false,lamp,yaw)
 	if rail: return
 	if parking:
-		_put(batches,0,base-origin,Vector3(4,.13,delta.length()+.4),region.shoulder,yaw)
+		_put(batches,0,(a[side]+b[side])*.5-origin,Vector3(4,.13,delta.length()+.4),region.shoulder,yaw)
 	elif shelter:
 		_put(batches,0,edge+Vector3.UP*2.4,Vector3(2.2,.16,4.0),Color("458075"),yaw)
 		_put(batches,0,edge+Vector3.UP*.51,Vector3(.61,.15,3.2),Color("b88958"),yaw)
@@ -835,7 +951,8 @@ func prepare(key: Vector2i, seed_value: int, infinite: bool, town: bool, far: bo
 	_trim_grid()
 	_lamps = PackedVector3Array()
 	_posters = []
-	_plants = [[],[],[]]
+	_plants = [[],[],[],[],[],[]]
+	_young_trunks = PackedVector3Array()
 	_patches = {}
 	_chunk_cells = {}
 	_sample_stage("graph")
@@ -882,6 +999,9 @@ func prepare(key: Vector2i, seed_value: int, infinite: bool, town: bool, far: bo
 		for stop: String in graph.edge_stops.get(id,[]):
 			var point: Vector3 = graph.stops[stop]
 			var at_distance := -point.z
+			if graph.turnouts.has(stop) and at_distance>index*CHUNK-85 and at_distance<(index+1)*CHUNK+85:
+				var spur: PackedVector3Array = graph.turnouts[stop].path
+				for sample in range(3,spur.size(),5): clearings.append(spur[sample])
 			if not stop.begins_with("event:") and at_distance>index*CHUNK-20 and at_distance<(index+1)*CHUNK+20:
 				clearings.append(point)
 			if floori(-point.z/CHUNK) != index or absf(point.x-stream_x)>corridor: continue
@@ -893,7 +1013,8 @@ func prepare(key: Vector2i, seed_value: int, infinite: bool, town: bool, far: bo
 		paved = roads.commit_to_arrays()
 		details = trim.commit_to_arrays()
 	_sample_stage("road")
-	var trunks := PackedVector3Array()
+	_line.build(self,edges,origin,index)
+	var trunks := _young_trunks
 	const CANDIDATES := 90
 	var sector := roundi(stream_x/250.0)
 	for i in 5*CANDIDATES:
@@ -914,6 +1035,7 @@ func prepare(key: Vector2i, seed_value: int, infinite: bool, town: bool, far: bo
 		if number>=0 and absf(meters+base.z)<65 and absf(origin.x+x-base.x)<65:
 			var yard := station_transform(number).affine_inverse()*Vector3(origin.x+x,0,-meters)
 			if yard.x>3 and yard.x<24 and absf(yard.z)<12: continue
+			if (number in North.Book.POSTS or number==North.Book.BEACON or North.is_depot(number)) and yard.x>7 and yard.x<28 and absf(yard.z)<26: continue
 		if meters >= RouteGraph.FORK-6 and meters <= RouteGraph.JOIN+6 and x > -10 and x < graph.camp_offset+17:
 			continue
 		var on_road := false
@@ -940,20 +1062,31 @@ func prepare(key: Vector2i, seed_value: int, infinite: bool, town: bool, far: bo
 		if flora.is_empty(): flora = profile.flora
 		var conifer := flora in ["mixed","conifer"] and i%3!=0
 		var broadleaf := flora in ["mixed","deciduous"] or (flora=="grass" and i%5==0)
+		var foot := Vector3(x,y,z)
+		var near_pole := false
+		for pole: Array in _line.poles:
+			if (pole[0] as Transform3D).origin.distance_squared_to(foot)<2.6*2.6:
+				near_pole = true
+				break
+		if near_pole: continue
 		if conifer or broadleaf:
 			trunks.append(Vector3(x,y+1.2,z))
 		if conifer:
-			_put(batches,0,Vector3(x,y+h*0.18,z),Vector3(0.45,h*0.36,0.45),Color("6d5f48"))
-			_plant(profile,flora,1,Vector3(x,y+h*0.53,z),Vector3(h*0.55,h*0.68,h*0.55),col.darkened(0.1),0,true)
-			_plant(profile,flora,1,Vector3(x,y+h*0.79,z),Vector3(h*0.39,h*0.58,h*0.39),col,0,true)
+			var width := h*(.112+.007*(i%6))
+			_plant(profile,flora,Models.PINE,foot,Vector3(width,h*.137,width),col.lightened(.61),h*3,true)
 		elif broadleaf:
 			_put(batches,0,Vector3(x,y+h*0.25,z),Vector3(0.44,h*0.50,0.44),Color("776448"))
 			_plant(profile,flora,2,Vector3(x,y+h*0.67,z),Vector3(h*0.71,h*0.72,h*0.71),col,0,true)
+		elif flora in ["scrub","grass","conifer"]:
+			var shrub := Models.SCRUB if flora=="grass" or biome==3 or i%3==0 else Models.BUSH
+			var size := .38+h*.122
+			_plant(profile,flora,shrub,foot,Vector3(size,size*(.71+.1*(i%5)),size),col.lightened(.62),h*4)
 		else:
 			_plant(profile,flora,2,Vector3(x,y+0.24,z),Vector3(h*0.42,h*0.21,h*0.38),col if i%2 else turf.darkened(0.14),h)
 	_sample_stage("decor")
 	if _strips.size()>=12: _strips.erase(_strips.keys()[0])
 	_strips[key] = {"key":key,"origin":origin,"road":paved,"trim":details,
+		"line":[_line.poles,_line.wires],
 		"lamps":_lamps,"posters":_posters,"batches":batches,"plants":_plants,"trunks":trunks,"junctions":junctions,"stops":stops,
 		"patches":_patches,"cells":_chunk_cells[index]}
 	_finalize(_strips[key],land,far,begin)

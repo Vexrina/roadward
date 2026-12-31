@@ -53,7 +53,11 @@ func _test_trip(car: Vehicle, trip: Journey) -> void:
 	trip.travel(1000)
 	check(trip.dirt==100 and trip.mud<saturated,"Fresh dust covers mud")
 	for id in ["sponge","wash_bucket"]: trip.inventory.add(id)
-	check(trip.perform_field_action("board","kit/wash") and trip.mud==0 and trip.dirt==0,"Wash removes dust and mud")
+	var sponge := trip.inventory.first("sponge")
+	var care := preload("res://scripts/items/vehicle_service.gd")
+	check(not trip.perform_field_action("board","kit/wash") and trip.dirt==100,"No instant wash from the vehicle panel")
+	check(trip.inventory.move(sponge,"hand"),"Hold sponge for washing")
+	check(not care.complete(trip,sponge,care.wash_offer(trip,sponge,"")).is_empty() and trip.mud==0 and trip.dirt==0,"Wash removes dust and mud")
 
 func _view() -> Image:
 	for frame in 3: await RenderingServer.frame_post_draw

@@ -95,6 +95,13 @@ func setup(target: Environment, light: DirectionalLight3D) -> void:
 	target.ambient_light_sky_contribution = 1.0
 	target.fog_enabled = true
 	target.fog_sky_affect = 0.0
+	# Full haze well before the 600 m camera clip. Exponential falloff alone
+	# still leaves a sharp silhouette at the far plane on clear afternoons.
+	target.fog_mode = Environment.FOG_MODE_DEPTH
+	target.fog_depth_begin = 8.0
+	target.fog_depth_curve = 0.94
+	target.fog_density = 1.0
+	target.fog_aerial_perspective = 0.0
 	target.tonemap_mode = Environment.TONE_MAPPER_ACES
 	target.tonemap_white = 4.0
 	target.glow_intensity = 0.28
@@ -184,7 +191,8 @@ func sync(hour: float, game_day: int, weather: Variant) -> void:
 	environment.adjustment_contrast = lerpf(1.01, 0.96, night)
 	environment.fog_light_color = horizon
 	if quality==0: environment.ambient_light_color = horizon.lerp(palette.zenith.sample(t),.4)
-	environment.fog_density = palette.mist.sample(t)+float(state.get("fog_density",0))
+	var density := palette.mist.sample(t)+float(state.get("fog_density",0))
+	environment.fog_depth_end = clampf(1.24/maxf(0.0001,density),38.0,485.0)
 	material.set_shader_parameter("zenith", palette.zenith.sample(t).lerp(haze, cover * 0.58))
 	material.set_shader_parameter("horizon", horizon)
 	material.set_shader_parameter("cloud_base",palette.cloud_base.sample(t)*tint)

@@ -31,7 +31,8 @@ static func _tr(key: String) -> String:
 	return TranslationServer.translate(key)
 
 static func period(hour: float) -> int:
-	return floori(fposmod(hour - 5.0,24.0)/6.0)
+	# Wrapping the hour first can round a tiny negative offset up to 24.
+	return posmod(floori((hour - 5.0)/6.0),4)
 
 static func place(id: String, shift: int, day: int) -> String:
 	var weekday := posmod(day,7)

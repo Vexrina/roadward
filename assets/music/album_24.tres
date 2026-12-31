@@ -1,0 +1,15 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/audio/track_def.gd" id="1"]
+[ext_resource type="AudioStream" path="res://assets/music/records/road_24_0.ogg" id="2"]
+[ext_resource type="AudioStream" path="res://assets/music/records/road_24_1.ogg" id="3"]
+[ext_resource type="AudioStream" path="res://assets/music/records/road_24_2.ogg" id="4"]
+[ext_resource type="AudioStream" path="res://assets/music/records/road_24_3.ogg" id="5"]
+[ext_resource type="AudioStream" path="res://assets/music/records/road_24_4.ogg" id="6"]
+
+[resource]
+script = ExtResource("1")
+style = "Авторский сборник"
+mood = "Утро"
+titles = PackedStringArray("The First Small Turning", "Wake me up", "The Boy Who Fell From the Sky (and Built a Ranch)", "Wandering soul", "The Last Good Hour")
+tracks = Array[AudioStream]([ExtResource("2"), ExtResource("3"), ExtResource("4"), ExtResource("5"), ExtResource("6")])

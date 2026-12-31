@@ -7,9 +7,10 @@ signal invited(id: int)
 const Code := preload("res://scripts/network/session_code.gd")
 var session_code := ""
 var _lookup := ""
-const PROTOCOL := "roadward-trip-v4"
+const PROTOCOL := preload("res://scripts/network/session_code.gd").PROTOCOL
 var api: Object
 var initialized := false
+static var _api_ready := false
 var lobby := 0
 var creating := false
 var expected := 0
@@ -23,8 +24,11 @@ func initialize() -> bool:
 	if app_id in [0,480]:
 		if not OS.is_debug_build() and not OS.has_feature("closed_test"): return false
 		app_id = 480
-	var result: Dictionary = api.steamInitEx(app_id,false)
-	if result.get("status", -1) != 0: return false
+	# Steam is process-wide. Loading a new scene must not initialize it twice.
+	if not _api_ready:
+		var result: Dictionary = api.steamInitEx(app_id,false)
+		if result.get("status", -1) != 0: return false
+		_api_ready = true
 	initialized = true
 	api.lobby_created.connect(_created)
 	api.lobby_joined.connect(_joined)

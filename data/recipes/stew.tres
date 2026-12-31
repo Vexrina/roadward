@@ -9,3 +9,4 @@ utensil = "pan"
 chop = true
 minutes = 10
 serve_in_thermos = false
+steps = PackedStringArray("place", "chop", "load", "heat", "wait", "serve")

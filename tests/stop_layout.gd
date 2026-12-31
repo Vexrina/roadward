@@ -2,6 +2,12 @@ extends SceneTree
 
 const World := preload("res://scripts/world/world.gd")
 const Plan := preload("res://scripts/station/stop_plan.gd")
+const Catalog := preload("res://scripts/station/loot_catalog.gd")
+const Memory := preload("res://scripts/station/stop_memory.gd")
+const Trip := preload("res://scripts/journey/journey.gd")
+const Vehicle := preload("res://scripts/vehicle/vehicle.gd")
+const Interaction := preload("res://scripts/station/interaction.gd")
+const Tasks := preload("res://scripts/world/road_tasks.gd")
 var world
 var failed := false
 
@@ -25,15 +31,113 @@ func _check_station(number: int, expected: String, interaction: String) -> void:
 	check(site.plan.biome==world.region_at(Vector2(point.x,point.z)).id,"Station region "+id)
 	check(site.get_children().any(func(node): return node.get_meta("interaction","")==interaction),"Station interaction "+interaction)
 
+func _modes(camera: Camera3D) -> void:
+	var trip := Trip.new()
+	trip.new_game(false)
+	trip.route_seed = 107
+	trip.prival_act = {}
+	var car := Vehicle.new()
+	car.road_world = world
+	root.add_child(car)
+	car.on_foot = true
+	world.trip = trip
+	var captured := false
+	# Switch the same loaded address in both directions. Finish with the
+	# client's asynchronous path and a station protected by an explicit pin.
+	for spec in [[6,false],[6,true],[7,true],[8,true],[9,true],[10,true],[11,true],[15,true],[6,true],[6,false],[6,true],[6,true,true]]:
+		var number: int = spec[0]
+		trip.compact_posts = spec[1]
+		var pinned: bool = spec.size()>2
+		var small := trip.compact_posts and number%5!=0 and not pinned
+		var id := "station:107:0/%d" % number
+		world.configure(107,false,{"0/6":true} if pinned else {})
+		var graph = world.graph
+		var anchor: Vector3 = graph.station_position(id)
+		if captured and number==6:
+			world.stream_client(-anchor.z,0,9.,anchor.x)
+			while world.streaming():
+				await process_frame
+				world.stream_client(-anchor.z,0,9.,anchor.x)
+		else:
+			world.update_world(-anchor.z,0,9.,anchor.x)
+		await physics_frame
+		await physics_frame
+		var sites := get_nodes_in_group("roadward_stop_sites").filter(func(site): return site.site_id==id)
+		check(sites.size()==1,"Single active address "+id)
+		if sites.size()!=1: continue
+		var site = sites[0]
+		check(site.plan.get("compact",false)==small,"Correct station size "+id)
+		check(graph.stop_name(id)==site.plan.get("title",site.plan.type),"Mapped station title "+id)
+		if not small: continue
+		var edge := "trunk/%d" % (number*2-1)
+		var parking: Vector3 = site.to_global(site.plan.parking)
+		check(world.stop_at(parking,edge)==id,"Post parking "+id)
+		car.global_transform = Transform3D(site.global_basis,parking)
+		trip.distance = -parking.z
+		trip.car_x = parking.x
+		trip.walking_station = number
+		trip.destination = number
+		trip.current_stop_id = id
+		check(trip.actions().has("deliver"),"Postal delivery at "+id)
+		for kind in ["traveler","noticeboard"]:
+			var contacts := get_nodes_in_group("roadward_interactable").filter(func(target): return site.is_ancestor_of(target) and target.kind==kind)
+			check(contacts.size()==1,"Postal contact "+kind+" "+id)
+			if contacts.size()!=1: continue
+			var target: Node3D = contacts[0]
+			car._camera.global_position = target.global_position-site.global_basis.x*1.52
+			car._camera.global_position.y = parking.y+1.6
+			car._camera.look_at(target.global_position)
+			check(Interaction.select(car,trip)==target,"Reach "+kind+" "+id)
+			check(world.stop_at(car._camera.global_position,edge)==id,"Address near "+kind+" "+id)
+			check(Tasks.actions(trip,graph,kind).has("road/take"),"Side route from "+kind+" "+id)
+		if camera and not captured:
+			camera.make_current()
+			camera.position = site.to_global(Vector3(1,3.8,11))
+			camera.look_at(site.to_global(Vector3(12,1.3,0)))
+			camera.reset_physics_interpolation()
+			for frame in 5: await RenderingServer.frame_post_draw
+			check(root.get_texture().get_image().save_png("res://dist/stops/compact.png")==OK,"Compact post capture")
+		captured = true
+	car.free()
+
 func _run() -> void:
 	for kind: String in Plan.RESIDENTS:
 		var buildings := {}
 		var layouts := {}
+		var interiors := {}
+		var combinations := {}
+		var arrangements := {}
 		for seed_index in 100:
-			var p := Plan.generate("station:%d:0/5" % seed_index,kind,"highway",seed_index%10,0.2,false)
+			var id := "station:%d:0/5" % seed_index
+			var p := Plan.generate(id,kind,"highway",seed_index%10,0.2,false)
 			buildings[p.building] = true
 			layouts[p.layout] = true
+			interiors[p.furniture] = true
+			combinations[[p.building,p.interior,p.decor]] = true
+			check(p.sockets.size()>=10 and p.sockets.size()<=20,"Socket budget "+id)
+			var context := {"kind":kind,"biome":p.biome,"civilization":p.civilization,"inhabited":p.inhabited}
+			var occupied := []
+			for key: String in p.sockets:
+				check(key in Memory.SLOT_ORDER,"Persisted slot "+key)
+				var slot: Array = p.sockets[key]
+				var item := Catalog.roll(id,key,slot[0],context)
+				if item.is_empty(): continue
+				check(slot[0] in Catalog.TAGS[Catalog.ITEMS[Catalog.base(item)][1]],"Placement tag "+item)
+				# Compare occupied positions, not item names, using a coarse 20 cm grid.
+				occupied.append(slot[1].snapped(Vector3.ONE*.2))
+			arrangements[occupied] = true
 		check(buildings.size() == 4 and layouts.size() == 4,kind+" variants")
+		check(interiors.size()==4 and combinations.size()>=70,kind+" interiors and finishes")
+		check(arrangements.size()>=80,kind+" occupied locations")
+		print(kind," combinations=",combinations.size(),"/100 loot=",arrangements.size(),"/100")
+		for biome in 10:
+			var region = Plan.Regions.profile(biome)
+			if not region.poi_pool.has(kind): continue
+			var regional := {}
+			for index in 100:
+				var plan := Plan.generate("station:%d:0/5"%index,kind,"highway",biome,region.civilization,false)
+				regional[[plan.building,plan.interior,plan.decor]] = true
+			check(regional.size()>=70,"%s biome %d combinations: %d"%[kind,biome,regional.size()])
 	world = World.new()
 	world.world_seed = 107
 	root.add_child(world)
@@ -89,7 +193,7 @@ func _run() -> void:
 			var tags := {}
 			for obj in site.get_children():
 				if obj.is_in_group("roadward_pickups"): tags[obj.tag] = true
-			check(tags.size() == 7,"All loot locations at "+id)
+			check(tags.size()==10 and tags.has_all(["window","counter","floor","shelf","trunk","crate","bushes"]),"All loot locations at "+id)
 			var story_target: Node3D
 			for obj in site.get_children():
 				if obj.get_meta("interaction","") == "local_story": story_target = obj
@@ -110,6 +214,11 @@ func _run() -> void:
 	_check_station(3,"Рыбацкий домик","fishing")
 	world.configure(108,false)
 	_check_station(3,"Гараж","workbench")
+	await _modes(camera)
+	if camera:
+		world.ambience.sync(world.environment_sample,0.0,false)
+		await create_timer(.2).timeout
+		camera.free()
 	print("Stop builder ", "FAIL" if failed else "PASS")
 	world.free()
 	quit(1 if failed else 0)

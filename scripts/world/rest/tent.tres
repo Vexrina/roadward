@@ -1,0 +1,16 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/rest_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+title = "Лагерь у костра"
+hint = "горячий чай"
+action = "Взять термос с чаем · 1 монета"
+reply = "Держи термос. Если устанешь, здесь можно переночевать."
+item = "thermos"
+coins = -1
+regions = PackedInt32Array(0, 1, 2, 4, 5, 9)
+opens = 6
+closes = 23
+rain_limit = 0.8

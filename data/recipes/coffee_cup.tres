@@ -9,3 +9,5 @@ utensil = "mug"
 chop = false
 minutes = 3
 serve_in_thermos = true
+steps = PackedStringArray("place", "pour", "load", "heat", "stir", "wait", "serve")
+step_data = {"load":{"label":"Засыпать молотый кофе"},"heat":{"label":"Следить за пенкой"},"wait":{"label":"Дать кофе настояться"}}

@@ -1,0 +1,15 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/audio/track_def.gd" id="1"]
+[ext_resource type="AudioStream" path="res://assets/music/records/road_25_0.ogg" id="2"]
+[ext_resource type="AudioStream" path="res://assets/music/records/road_25_1.ogg" id="3"]
+[ext_resource type="AudioStream" path="res://assets/music/records/road_25_2.ogg" id="4"]
+[ext_resource type="AudioStream" path="res://assets/music/records/road_25_3.ogg" id="5"]
+[ext_resource type="AudioStream" path="res://assets/music/records/road_25_4.ogg" id="6"]
+
+[resource]
+script = ExtResource("1")
+style = "Авторский сборник"
+mood = "Ночь"
+titles = PackedStringArray("The Hour of the Wolf", "Dead walking", "Paper Lungs", "The name", "The Hour Before the Rain")
+tracks = Array[AudioStream]([ExtResource("2"), ExtResource("3"), ExtResource("4"), ExtResource("5"), ExtResource("6")])

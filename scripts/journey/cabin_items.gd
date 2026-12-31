@@ -44,13 +44,20 @@ func sync(car, journey) -> void:
 	notebook.visible = journey.notebook_location == "shelf"
 	navigator.visible = journey.navigator_location == "dashboard"
 
-func aimed_action(camera: Camera3D) -> String:
+func aimed_action(camera: Camera3D, control: Node3D = null) -> String:
 	if not is_instance_valid(vehicle) or vehicle.on_foot or not vehicle.cockpit: return ""
-	for item in [notebook, navigator]:
+	# Don't select the rack through the tuner when looking across the dashboard.
+	var reach := 1.8
+	if is_instance_valid(control):
+		reach = minf(reach,camera.global_position.distance_to(control.global_position))
+	var end := camera.global_position - camera.global_basis.z * reach
+	for item in [notebook, navigator, rack]:
 		if not item.is_visible_in_tree(): continue
 		var origin: Vector3 = item.to_local(camera.global_position)
-		var endpoint: Vector3 = item.to_local(camera.global_position - camera.global_basis.z * 1.8)
+		var endpoint: Vector3 = item.to_local(end)
 		var half_size := Vector3(0.14,0.027,0.10) if item == notebook else Vector3(0.12,0.075,0.03)
+		if item == rack: half_size = Vector3(.23,.115,.1)
 		if AABB(-half_size, 2.0 * half_size).intersects_segment(origin, endpoint) != null:
+			if item == rack: return "stereo"
 			return "open_notebook" if item == notebook else "open_navigator"
 	return ""

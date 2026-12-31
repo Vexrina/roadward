@@ -42,8 +42,11 @@ func has_passenger(key: String) -> bool:
 func is_passenger() -> bool:
 	return not _owner.is_empty() or (cooperative and trip_id.is_empty())
 
+func in_passenger_view() -> bool:
+	return not _owner.is_empty()
+
 func cabin_storage(place: String) -> bool:
-	return cargo_points.has(place) and (place == "cabinet" or (cooperative and place in ["trunk","cabin"]))
+	return cargo_points.has(place) and (place in ["cabinet","shelf"] or (cooperative and place in ["trunk","cabin"]))
 
 func register_passenger(key: String) -> bool:
 	if not cooperative or not SeatKeys.valid(key): return false
@@ -111,6 +114,75 @@ func setup() -> void:
 	for id in KITCHEN: add(id,1,"kit")
 	var supplies := {"food":3,"water":3,"scrap":2,"parts":1}
 	for id in supplies: set_count(id,supplies[id])
+
+func starter_belt() -> void:
+	for id in ["food", "water"]:
+		var supply := first(id)
+		if supply and supply.place == "pack": move(supply, "belt")
+
+func belt_slots() -> PackedInt32Array:
+	var slots := PackedInt32Array()
+	slots.resize(Stack.BELT_SIZE)
+	for stack in stacks:
+		if stack.belt_slot >= 0: slots[stack.belt_slot] = stack.uid
+	return slots
+
+func in_hand(key: String = _owner) -> Stack:
+	# Passenger keys never come from the client. Only the host knows them.
+	var source: Array = stacks if key == _owner else _profiles.get(key, [])
+	var fallback: Stack
+	for stack: Stack in source:
+		if stack.place != "hand": continue
+		if stack.belt_slot >= 0: return stack
+		if not fallback: fallback = stack
+	return fallback
+
+func select_slot(index: int) -> bool:
+	if index < 0 or index >= Stack.BELT_SIZE: return false
+	var current := in_hand()
+	var item := find(belt_slots()[index])
+	if not item: return false
+	if current and current.belt_slot >= 0:
+		current.place = "belt"
+	elif not fits(item, "hand"):
+		return false
+	if item != current: item.place = "hand"
+	revision += 1
+	return true
+
+func assign_slot(stack: Stack, index: int) -> bool:
+	if not stack or stack not in stacks or stack.place not in ["pack", "hand", "belt"]: return false
+	if index < 0 or index >= Stack.BELT_SIZE or stack.belt_slot == index: return false
+	if stack.def.volume != Vector3i.ONE or stack.canister() or stack.heavy(): return false
+	# Both items occupy a single cell, so a full pack can still swap with a
+	# full belt without an intermediate empty cell or changing either UID.
+	var other := find(belt_slots()[index])
+	if other:
+		if stack.belt_slot < 0: other.place = stack.place
+		other.belt_slot = stack.belt_slot
+	if stack.belt_slot < 0: stack.place = "belt"
+	stack.belt_slot = index
+	revision += 1
+	return true
+
+func transfer_hand(sender: String, receiver: String) -> Stack:
+	if not cooperative or is_passenger() or sender == receiver: return null
+	if (sender and not has_passenger(sender)) or (receiver and not has_passenger(receiver)): return null
+	var item := in_hand(sender)
+	if not item: return null
+	var destination: Array = stacks if receiver.is_empty() else _profiles[receiver]
+	var free := 2
+	for held: Stack in destination:
+		if held.place != "hand": continue
+		if held.canister() and item.canister(): return null
+		free -= 2 if held.heavy() else 1
+	if free < (2 if item.heavy() else 1): return null
+	var source: Array = stacks if sender.is_empty() else _profiles[sender]
+	source.erase(item)
+	item.belt_slot = -1
+	destination.append(item)
+	revision += 1
+	return item
 
 func pack_size() -> int:
 	for stack in stacks:
@@ -219,7 +291,7 @@ func fits(stack: Stack, place: String) -> bool:
 				if other.place == "worn" and other.def.equip_slot == stack.def.equip_slot: return false
 			return true
 		"belt":
-			return stack.def.volume == Vector3i.ONE and not stack.canister() and stacks.filter(func(s): return s.place == "belt").size() < 4
+			return stack.def.volume == Vector3i.ONE and not stack.canister() and not stack.heavy() and (stack.belt_slot >= 0 or belt_slots().has(0))
 		"hand": return free_hand_slots() >= (2 if stack.heavy() else 1) and not (stack.canister() and can_at(place))
 		"legacy": return true
 		"kit": return stack.id in KITCHEN
@@ -242,6 +314,9 @@ func fits(stack: Stack, place: String) -> bool:
 func move(stack: Stack, place: String, strap := false) -> bool:
 	if not stack or stack not in stacks or not fits(stack,place): return false
 	if strap and not cargo_points.has(place): return false
+	if place == "belt":
+		if stack.belt_slot < 0: stack.belt_slot = belt_slots().find(0)
+	else: stack.belt_slot = -1
 	stack.place = place
 	stack.offset = Vector3.ZERO
 	stack.secured = strap
@@ -253,6 +328,7 @@ func insert(stack: Stack, place: String) -> bool:
 	stack.uid = next_uid
 	if not fits(stack,place): return false
 	next_uid += 1
+	stack.belt_slot = belt_slots().find(0) if place == "belt" else -1
 	stack.place = place
 	stacks.append(stack)
 	revision += 1
@@ -266,7 +342,7 @@ func add(id: String, count := 1, place := "pack") -> bool:
 	var added := []
 	var merged := {}
 	for stack in stacks:
-		if stack.insulated or stack.id != id or stack.place != place or stack.count >= def.stack_max or stack.freshness < 0.999: continue
+		if stack.insulated or stack.id != id or stack.place != place or stack.count >= def.stack_max or stack.freshness < 0.999 or stack.quality != "normal": continue
 		if not def.temperature.is_empty() and not is_equal_approx(stack.temperature,def.temperature.initial): continue
 		var amount_added := mini(count,def.stack_max - stack.count)
 		merged[stack] = stack.count
@@ -295,6 +371,7 @@ func empty_thermos() -> Stack:
 func replace_contents(container: Stack, replacement: Stack) -> void:
 	replacement.uid = container.uid
 	replacement.place = container.place
+	replacement.belt_slot = container.belt_slot
 	replacement.secured = container.secured
 	replacement.offset = container.offset
 	stacks[stacks.find(container)] = replacement
@@ -463,6 +540,24 @@ func snapshot(for_save := false) -> Dictionary:
 	return data
 
 func _valid_layout(entries: Array[Stack]) -> bool:
+	var belt := {}
+	var drawn := false
+	for stack in entries:
+		if stack.belt_slot < 0: continue
+		if belt.has(stack.belt_slot): return false
+		belt[stack.belt_slot] = true
+		if stack.place == "hand":
+			if drawn: return false
+			drawn = true
+	# 0.6 kept up to four belt items in stack order, without slot indices.
+	for stack in entries:
+		if stack.place != "belt" or stack.belt_slot >= 0: continue
+		for slot in Stack.BELT_SIZE:
+			if belt.has(slot): continue
+			belt[slot] = true
+			stack.belt_slot = slot
+			break
+		if stack.belt_slot < 0: return false
 	var previous := stacks
 	stacks = []
 	for worn in [true,false]:

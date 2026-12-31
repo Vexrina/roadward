@@ -1,0 +1,12 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/rest_event.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+title = "Старый верстовой столб"
+hint = "тайник"
+action = "Заглянуть под камень у столба"
+reply = "Под камнем оказался латунный компас. Стрелка ещё движется."
+item = "compass"
+regions = PackedInt32Array(0, 1, 2, 3, 4, 5, 8, 9)

@@ -1,8 +1,8 @@
 ﻿extends "res://tests/two_stops_drive.gd"
 
 const Paths := preload("res://tests/prival_paths.gd")
-const OUT := "res://dist/prival/"
-const ACT_SLOT := OUT+"act-mid-errand.json"
+var OUT := "user://prival/" if "--isolated" in OS.get_cmdline_user_args() else "res://dist/prival/"
+var ACT_SLOT := OUT+"act-mid-errand.json"
 var paths
 var clip_index := 0
 
@@ -92,7 +92,8 @@ func walk_aim(target: Node3D) -> bool:
 	else: look_at_world(target.global_position)
 	var context: Dictionary = game.resolve_interaction()
 	if target==car:
-		if context.get("actions",[]).any(func(a):return a.id=="pour"):
+		if context.get("actions",[]).any(func(a):return a.id=="pour" or a.id.begins_with("kit/pour/")):
+			var fuel: float = game.journey.fuel
 			var ev := InputEventKey.new()
 			ev.physical_keycode=KEY_E
 			ev.pressed=true
@@ -101,7 +102,17 @@ func walk_aim(target: Node3D) -> bool:
 			game.interaction._process(1.1)
 			ev.pressed=false
 			game._input(ev)
-			context=game.resolve_interaction()
+			if not require(game.journey.fuel > fuel, "Hold E to pour fuel"): return false
+			# The new canister persists after pouring, so take it to the boot.
+			await walk_leg(car.to_global(Vector3(-1.85,0,3.3)))
+			await walk_leg(car.to_global(Vector3(0,0,3.3)))
+			look_at_world(car.hatch.global_position)
+			press_e()
+			if not require(car.trunk_open, "Open boot for canister"): return false
+			look_at_world(car.cargo_tray.global_position)
+			press_e()
+			if not require(game.journey.inventory.can_at("trunk") != null,"Stow canister before lighting stove"):return false
+			return await walk_aim(car)
 		return require(context.get("actions",[]).any(func(a):return a.id=="board"),"Door in reach: "+str(context.get("actions",[])))
 	return require(context.get("target")==target,"Aim at physical target "+str(target.get_parent().name)+" got "+str(context.get("label","—")))
 
@@ -191,6 +202,7 @@ func _run() -> void:
 	await process_frame
 	game.set_physics_process(false)
 	car=game.car
+	car.handbrake_hold = true
 	await scenario()
 	game.disconnect_game("")
 	for suffix in ["",".tmp",".bak"]: DirAccess.remove_absolute(game.journey.slot+suffix)
@@ -199,8 +211,10 @@ func _run() -> void:
 	quit(1 if failed else 0)
 
 func scenario() -> void:
+	await prival_depart("--resume" in OS.get_cmdline_user_args())
+
+func prival_depart(resume: bool) -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT+"clip"))
-	var resume := "--resume" in OS.get_cmdline_user_args()
 	if resume:
 		if not require(DirAccess.copy_absolute(ProjectSettings.globalize_path(ACT_SLOT),ProjectSettings.globalize_path(game.journey.slot))==OK,"Install saved acceptance slot"):return
 		if not await click(menu_button("Продолжить сохранённую поездку")):return
@@ -250,7 +264,13 @@ func scenario() -> void:
 	if not await task("station","deliver_station"):return
 	if not await task("shop","accept_neighbor"):return
 	if not await task("stove","cook"):return
-	if not await task("stove","supper"):return
+	if not require(game.trail.held(1) == "meals","Take the personal serving in hand"):return
+	var click_food := InputEventMouseButton.new()
+	click_food.button_index = MOUSE_BUTTON_LEFT
+	click_food.pressed = true
+	game._input(click_food)
+	game.trail._physics_process(2.0)
+	if not require(game.journey.meals == 0,"Eat the physical serving"):return
 	if not await task("station","serve"):return
 	if not await task("square"):return
 	if not await task("nina","ask_beacon"):return
@@ -262,6 +282,12 @@ func scenario() -> void:
 	stamp("wake")
 	if game.Act.options(game.journey,"post").has("wait_open"):
 		if not await task("post","wait_open"):return
+		# physics_frame fires before residents move. Let a full physics step
+		# publish the new shift to the collision space before planning the walk.
+		await physics_frame
+		await physics_frame
+		var vera: Vector3 = game.town.actors.vera.position
+		if not require(vera.is_equal_approx(game.town.post_heights.post),"Vera at the post office at 05:00, got %s"%vera):return
 	if not await task("vera","register"):return
 	if not await task("nina","handover"):return
 	if not await walk_aim(game.town.targets.crate):return

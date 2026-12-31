@@ -10,7 +10,12 @@ const ALTERNATIVES := {
 	"barter":"Путники обменяли топливо на горячий ужин.",
 	"yield_herd":"Заглушили двигатель и дождались, пока звери перейдут дорогу.",
 }
-const PET_LIMITS := {"water":100,"attention":100,"bowl":100,"fetch_until":1e9,"search_until":1e9,"pat_until":1e9}
+const PET_LIMITS := {"water":100,"attention":100,"bowl":100,"food_bowl":100,"fetch_until":1e9,"search_until":1e9,"pat_until":1e9}
+const PET_MODES := {
+	"follow":"Идёт рядом", "wait":"Ждёт", "sit":"Сидит", "sleep":"Спит",
+	"eat":"Ест", "drink":"Пьёт", "ride":"В машине", "search":"Ищет",
+	"warn":"Насторожился", "jump":"Прыгает", "pat":"Ласкается", "run":"Бежит"
+}
 static var _events := {}
 
 static func _static_init() -> void:
@@ -60,9 +65,13 @@ static func valid_state(state: Variant) -> bool:
 			if not value is Array or value.size()>6: return false
 			for address in value:
 				if not address is String or not address.begins_with("event:") or not state.has(address): return false
-		elif key in ["feeder", "stay"]:
+		elif key in ["feeder", "stay", "pet_aboard"]:
 			if not value is bool: return false
-		elif key in ["stay_x","stay_z"]:
+		elif key == "pet_mode":
+			if not value is String or value not in PET_MODES: return false
+		elif key == "pet_order":
+			if not value is String or value not in ["follow","sit","stay","board"]: return false
+		elif key in ["stay_x","stay_z","pet_x","pet_z"]:
 			if typeof(value) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(value) or absf(value)>1e8: return false
 		elif key.begins_with("find:"):
 			if not is_same(value,true): return false
@@ -206,9 +215,11 @@ static func perform(trip, action: String) -> String:
 			return _tr("Автопоилка подаёт воду из запасов машины.")
 		"life_stay":
 			state.stay = true
+			state.pet_order = "stay"
 			return _tr("Спутник ждёт у двери.")
 		"life_call":
 			state.stay = false
+			state.pet_order = "follow"
 			return _tr("Спутник бежит на зов.")
 		"life_pat":
 			state.attention = 100.0
@@ -234,10 +245,13 @@ static func advance(trip, hours: float) -> void:
 	var state: Dictionary = trip.roadside_state
 	state.water = maxf(0,state.get("water",100.0)-hours*4.0)
 	state.attention = maxf(0,state.get("attention",100.0)-hours*1.8)
-	if state.water<60 and state.get("feeder",false) and state.get("bowl",0)<=0 and trip.water>0:
+	# Live companions must get to the tray first. Retain the old calculation
+	# when advancing a trip without a physical world.
+	var simulated: bool = trip.get_meta("pet_simulation",false)
+	if not simulated and state.water<60 and state.get("feeder",false) and state.get("bowl",0)<=0 and trip.water>0:
 		trip.water -= 1
 		state.bowl = 100.0
-	if state.water<60 and state.get("bowl",0)>0:
+	if not simulated and state.water<60 and state.get("bowl",0)>0:
 		var amount := minf(state.bowl,100.0-state.water)
 		state.water += amount
 		state.bowl -= amount
@@ -247,7 +261,9 @@ static func pet_status(trip) -> String:
 	var state: Dictionary = trip.roadside_state
 	var warning := _tr("Спутник насторожился, рядом зверь.\n") if trip.get_meta("wildlife_until",0)>Time.get_ticks_msec() else ""
 	if not _nearby_cache(trip).is_empty(): warning += _tr("Спутник чует тайник под доской. Попроси его искать.\n")
-	return warning+_tr("Сытость %d · вода %d · внимание %d\n%s %d%%") % [trip.pet_energy,state.get("water",100),state.get("attention",100),_tr("Автопоилка") if state.get("feeder",false) else _tr("Миска"),state.get("bowl",0)]
+	var mode := _tr(PET_MODES.get(state.get("pet_mode","follow"),"Идёт рядом"))
+	var water := _tr("Автопоилка") if state.get("feeder",false) else _tr("Миска с водой")
+	return mode+"\n"+warning+_tr("Сытость %d · вода %d · внимание %d\n%s %d%% · корм %d%%") % [trip.pet_energy,state.get("water",100),state.get("attention",100),water,state.get("bowl",0),state.get("food_bowl",0)]
 
 static func _nearby_cache(trip) -> String:
 	var at: Vector3 = trip.get_meta("pet_cache",Vector3.INF)
@@ -291,13 +307,14 @@ static func _bowls(car,pet: Node3D,state: Dictionary) -> void:
 		for x in [-0.12,0.12]:
 			car._part(tray,Vector3(x,0,0),Vector3(0.1,0.07,0.1),steel,car._wheel_mesh)
 		var water = car._part(tray,Vector3(-0.12,0.036,0),Vector3(0.085,0.008,0.085),car._material("#75aeba"),car._wheel_mesh)
-		car._part(tray,Vector3(0.12,0.036,0),Vector3(0.085,0.008,0.085),car._material("#ae734c"),car._wheel_mesh)
+		var food = car._part(tray,Vector3(0.12,0.036,0),Vector3(0.085,0.008,0.085),car._material("#ae734c"),car._wheel_mesh)
 		var bottle = car._part(tray,Vector3(-0.12,0.13,-0.12),Vector3(0.06,0.3,0.06),car._material("#56878c"),car._wheel_mesh)
 		pet.visibility_changed.connect(func(): tray.visible = pet.visible)
-		pet.set_meta("bowls",[water,bottle])
+		pet.set_meta("bowls",[water,bottle,food])
 	var bowls: Array = pet.get_meta("bowls")
 	bowls[0].visible = state.get("bowl",0)>0
 	bowls[1].visible = state.get("feeder",false)
+	bowls[2].visible = state.get("food_bowl",0)>0
 
 static func pose_pet(car, trip) -> void:
 	var pet: Node3D = car._pet_model

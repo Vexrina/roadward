@@ -27,6 +27,11 @@ func _part(shape: String, at: Vector3, size: Vector3, color: Color) -> MeshInsta
 			cylinder.rings = 0
 			cylinder.height = 1.0
 			meshes[shape] = cylinder
+		elif shape == "oval":
+			var oval := SphereMesh.new()
+			oval.radial_segments = 12
+			oval.rings = 6
+			meshes[shape] = oval
 		else: meshes[shape] = BoxMesh.new()
 	if not materials.has(color):
 		var material := StandardMaterial3D.new()
@@ -131,6 +136,36 @@ func _bicycle() -> void:
 	box(Vector3(-.67,.208,0),Vector3(.023,.055,.078),RED)
 	_tube(back,Vector3(-.6,.203,0),.016,STEEL)
 	_tube(Vector3(-.3,.203,0),saddle,.016,STEEL)
+
+func _toast(id: String) -> void:
+	var crust := Color("#a6592e")
+	box(Vector3.ZERO,Vector3(.171,.034,.137),crust)
+	box(Vector3.UP*.016,Vector3(.157,.013,.124),Color("#f0c47c"))
+	match id:
+		"sandwich":
+			box(Vector3.UP*.031,Vector3(.18,.018,.128),Color("#aa4a38")).rotation.y = .14
+			box(Vector3.UP*.048,Vector3(.156,.016,.147),Color("#f6c24e")).rotation.y = -.22
+			box(Vector3.UP*.071,Vector3(.17,.032,.136),crust).rotation.y = .08
+		"fish_toast":
+			for i in 3:
+				var x := (i-1)*.049
+				_part("oval",Vector3(x,.033,0),Vector3(.049,.028,.117),Color("#dc815b")).rotation.y = .19
+				box(Vector3(x,.048,.01),Vector3(.011,.005,.066),Color("#528346")).rotation.y = -.65
+		"honey_toast":
+			for i in 4:
+				round_part(Vector3((i-1.5)*.032,.025,0),Vector3(.041,.007,.11),Color("#e59214")).rotation.y = .17
+			box(Vector3(-.026,.036,.009),Vector3(.048,.016,.042),Color("#ffeb94")).rotation.y = -.3
+
+func _mix(oats: bool) -> void:
+	var glaze := Color("#547987") if oats else Color("#bc7042")
+	round_part(Vector3.DOWN*.026,Vector3(.151,.04,.151),glaze)
+	round_part(Vector3.UP*.006,Vector3(.205,.051,.205),glaze)
+	round_part(Vector3.UP*.032,Vector3(.19,.012,.19),Color("#dfbd83") if oats else Color("#875231"))
+	for i in 15:
+		var angle := i*2.4
+		var at := Vector3(sin(angle),0,cos(angle))*.021*sqrt(i)+Vector3.UP*.041
+		var tint := Color("#64406a") if not oats and i%3==0 else (CREAM if i%2 else Color("#c18b43"))
+		_part("oval",at,Vector3(.029,.016 if oats else .032,.036),tint).rotation.y = angle
 
 func _variant(id: String) -> void:
 	match id:
@@ -301,6 +336,53 @@ func _variant(id: String) -> void:
 		"hikers_pack","expedition_pack","coolbag":
 			box(Vector3.ZERO,Vector3(.21,.265,.13),STEEL)
 			box(Vector3(0,.045,.07),Vector3(.171,.087,.07),Color("#b98b51"))
-		"egg","potato","carrot","bread":
-			round_part(Vector3.ZERO,Vector3(.19,.103,.119),CREAM if id=="egg" else Color("#ad763b"))
+		"board","dish_board":
+			box(Vector3.ZERO,Vector3(.285,.024,.185),Color("#bf8049"))
+			box(Vector3(.177,0,0),Vector3(.088,.022,.061),Color("#b47340"))
+			round_part(Vector3(.202,.012,0),Vector3(.022,.002,.022),INK)
+			for side in [-1,1]:
+				box(Vector3(side*.112,.012,0),Vector3(.007,.002,.185),Color("#764227"))
+		"boots":
+			for side in [-1,1]:
+				var x: float = side*.068
+				box(Vector3(x,-.084,0),Vector3(.12,.028,.276),INK)
+				box(Vector3(x,-.037,.013),Vector3(.114,.077,.238),Color("#835239"))
+				round_part(Vector3(x,.016,-.068),Vector3(.119,.177,.131),Color("#72452e"))
+				round_part(Vector3(x,.095,-.068),Vector3(.13,.027,.143),CREAM)
+				round_part(Vector3(x,.109,-.068),Vector3(.104,.005,.11),INK)
+				for i in 3: box(Vector3(x,.013+i*.022,-.005),Vector3(.068,.008,.017),Color("#e8a543"))
+		"coffee":
+			_packet(.134,.184,Color("#643c2f"))
+			for side in [-1,1]:
+				_part("oval",Vector3(side*.013,0,.063),Vector3(.022,.054,.009),Color("#49281f")).rotation.z = -.26
+			box(Vector3(0,.068,.054),Vector3(.136,.014,.006),Color("#dfa044"))
+		"herbs":
+			for i in 5:
+				var angle := (i-2)*.27
+				box(Vector3.ZERO,Vector3(.007,.214,.008),Color("#6f8845")).rotation.z = angle
+				_part("oval",Vector3(-sin(angle),cos(angle),0)*.087,Vector3(.046,.126,.041),Color("#568647") if i%2 else Color("#9ba849")).rotation.z = angle
+			round_part(Vector3.DOWN*.032,Vector3(.067,.029,.054),Color("#d3a661"))
+		"stove":
+			box(Vector3.ZERO,Vector3(.309,.081,.23),Color("#417864"))
+			box(Vector3.UP*.042,Vector3(.291,.009,.219),STEEL)
+			round_part(Vector3.UP*.059,Vector3(.129,.027,.129),INK)
+			round_part(Vector3.UP*.074,Vector3(.09,.008,.09),STEEL)
+			for i in 4:
+				var angle := PI*.5*i+.785
+				box(Vector3(sin(angle)*.091,.074,cos(angle)*.091),Vector3(.013,.052,.082),INK).rotation.y = angle
+			round_part(Vector3(.096,0,.123),Vector3(.054,.031,.054),RED).rotation.x = PI*.5
+		"sandwich","fish_toast","honey_toast": _toast(id)
+		"muesli","trail_mix": _mix(id=="muesli")
+		"egg": _part("oval",Vector3.ZERO,Vector3(.059,.062,.083),CREAM)
+		"potato": _part("oval",Vector3.ZERO,Vector3(.137,.091,.109),Color("#b98c57"))
+		"carrot":
+			for i in 4:
+				var width := .065-i*.014
+				round_part(Vector3(0,0,(i-1.5)*.053),Vector3(width,.055,width),Color("#ed762e")).rotation.x = PI*.5
+			for i in 3:
+				box(Vector3((i-1)*.017,0,-.139),Vector3(.019,.017,.081),Color("#488641")).rotation.y = (1-i)*.4
+		"bread":
+			_part("oval",Vector3.ZERO,Vector3(.261,.124,.151),Color("#ad6935"))
+			for i in 3:
+				_part("oval",Vector3((i-1)*.055,.052,0),Vector3(.019,.018,.083),Color("#efc488")).rotation.y = .32
 		_: _packet(.174,.167,Color("#618773"))

@@ -54,7 +54,7 @@ func note_look_input() -> void:
 
 func update_view(dt: float, enabled: bool, on_foot: bool, cockpit: bool,
 		look: Vector2, speed: float, pose: Transform3D, head: Vector3,
-		walking_eye: Vector3, road_world: Node3D, shake: bool, distance_m: float) -> Vector2:
+		walking_eye: Vector3, road_world: Node3D, shake: bool, distance_m: float, kick := 0.0) -> Vector2:
 	var velocity := absf(speed)
 	var yaw := pose.basis.get_euler().y
 	if on_foot or cockpit:
@@ -65,7 +65,7 @@ func update_view(dt: float, enabled: bool, on_foot: bool, cockpit: bool,
 		var eye := walking_eye if on_foot else head
 		var pitch := clampf(look.y, -deg_to_rad(89.0), deg_to_rad(89.0))
 		if not on_foot:
-			pitch -= 0.23
+			pitch -= 0.23 + kick*.047
 			if enabled and shake:
 				eye.y += sin(fmod(distance_m, TAU) * 2.0) * minf(velocity * 0.00006, 0.0015)
 		_camera.global_transform = Transform3D(Basis.from_euler(Vector3(pitch, yaw + look.x, 0)), eye)
@@ -79,7 +79,7 @@ func update_view(dt: float, enabled: bool, on_foot: bool, cockpit: bool,
 			_camera.reparent(arm, false)
 			_camera.transform = Transform3D.IDENTITY
 			arm.set_physics_process_internal(true)
-		_orbit(pose.origin + pivot, yaw, look, road_world)
+		_orbit(pose.origin + pivot, yaw, look - Vector2(0,kick*.022), road_world)
 	var fov_goal := 72.0 if on_foot else 68.0 + minf(velocity, 32.0) * 0.14
 	_camera.fov = lerpf(_camera.fov, fov_goal, 1.0 - exp(-dt * 5.0))
 	return look

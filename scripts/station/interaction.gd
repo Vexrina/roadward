@@ -3,8 +3,16 @@ extends RefCounted
 const Target := preload("res://scripts/station/interaction_target.gd")
 const PROMPTS := Target.PROMPTS
 
-static func context(car, journey) -> Dictionary:
-	return {"car":car,"journey":journey,"passenger":car.passenger_view}
+static func context(car, journey, player_id := 0, feet := Vector3.INF, held := "") -> Dictionary:
+	if player_id == 0:
+		player_id = car.multiplayer.get_unique_id() if car.passenger_view and car.is_inside_tree() else 1
+	if not feet.is_finite() and car.is_inside_tree():
+		feet = car.to_global(car._walk_pos) if car.on_foot else car.global_position
+	if held.is_empty():
+		var item = journey.inventory.in_hand()
+		if item: held = item.id
+	return {"car":car,"journey":journey,"passenger":player_id!=1,"authority":not car.passenger_view,
+		"player_id":player_id,"position":feet,"held":held}
 
 static func bind_target(object: Node3D, action: String, _car, _journey) -> Node3D:
 	var key := "Target_"+action

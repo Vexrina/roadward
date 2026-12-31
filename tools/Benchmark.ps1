@@ -6,8 +6,8 @@ $ErrorActionPreference = 'Stop'
 $folder = Join-Path ([Environment]::GetFolderPath('MyDocuments')) ('Roadward-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Path $folder | Out-Null
 $log = Join-Path $folder 'benchmark.log'
-$script = if ($Mode -eq 'Stream') { 'stream_bench' } else { 'driving_bench' }
-$options = "--resolution 1920x1080 --disable-vsync --audio-driver Dummy --log-file `"$log`" --script res://bench/$script.gd -- --seed=107 --trace"
+$driver = if ($Mode -eq 'Stream') { 'stream' } else { 'drive' }
+$options = "--resolution 1920x1080 --disable-vsync --audio-driver Dummy --log-file `"$log`" -- --benchmark=$driver --seed=107 --trace"
 if ($Mode -eq 'Memory') { $options += ' --seconds=1800' }
 if ($Mode -eq 'Dusk') { $options += ' --dusk --seconds=18' }
 $game = Start-Process -FilePath (Join-Path $PSScriptRoot 'Roadward.exe') -WorkingDirectory $PSScriptRoot -ArgumentList $options -PassThru
