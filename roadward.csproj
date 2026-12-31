@@ -5,6 +5,10 @@
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <RootNamespace>Roadward</RootNamespace>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- The Windows launcher is compiled separately from the editor project. -->
+    <Compile Remove="tools/launcher/**/*.cs" />
+  </ItemGroup>
   <ItemGroup Condition="Exists('addons/godot_mcp/extensions.catalog.json')">
     <PackageReference Include="com.IvanMurzak.ReflectorNet" Version="5.4.0" />
     <PackageReference Include="com.IvanMurzak.McpPlugin" Version="8.1.0" />

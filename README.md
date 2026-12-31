@@ -1,8 +1,10 @@
 # Дальняя дорога / Roadward
 
-Трёхмерная игра о поездке к Северному Фонарю. В готовой сборке распакуйте ZIP целиком и запустите `Roadward.exe`. Для запуска из исходников нужны Git LFS и Godot 4.7.2 .NET.
+**[Скачать и играть · Roadward 0.7.0 для Windows x64](https://github.com/Vexrina/roadward/releases/download/v0.7.0/Roadward-v0.7.0-Play.exe)**
 
-[Скачать 0.7.0 для Windows x64](https://github.com/Vexrina/roadward/releases/tag/v0.7.0) · [Стабильная версия](https://github.com/Vexrina/roadward/releases/latest) · [Совместная поездка](docs/Мультиплеер.md)
+Запустите `Roadward-v0.7.0-Play.exe` двойным щелчком. При первом запуске он сам распакует игру в `%LOCALAPPDATA%\Roadward\0.7.0` и откроет её. Для следующих поездок запускайте тот же файл. Лаунчер работает без загрузки дополнительных файлов и восстанавливает повреждённые файлы игры. Сохранения остаются в папке Godot.
+
+[Описание выпуска и ZIP](https://github.com/Vexrina/roadward/releases/tag/v0.7.0) · [Стабильная версия](https://github.com/Vexrina/roadward/releases/latest) · [Совместная поездка](docs/Мультиплеер.md)
 
 [Первые 1 250 метров](docs/roadward_history_ru.md) — история Roadward от пяти перегонов в 0.1.0 до поездки из Привала в 0.6.0.
 
@@ -16,7 +18,7 @@
 
 В сюжетной поездке путь из Привала ведёт через шесть сигнальных постов к маяку. В совместной поездке у экипажа уже есть ящик, первый штамп ставит дежурный у стоянки №1. Для совместной игры нужна одна и та же сборка у всех участников. [Голос и рация](docs/voice_07_ru.md) по умолчанию работают только на приём.
 
-После клонирования выполните в папке проекта
+Для запуска из исходников нужны Git LFS и Godot 4.7.2 .NET. После клонирования выполните в папке проекта
 
 ```sh
 git lfs install --local
@@ -61,7 +63,7 @@ git lfs pull
 
 ## Производительность
 
-В распакованном архиве Windows запустите в PowerShell `./Benchmark.ps1 -Mode Drive` для пятиминутной поездки. Режимы `Stream` и `Memory` проверяют десять миров и память за непрерывную получасовую поездку. [Замеры 0.7.0 и ограничения](docs/verification_07_ru.md#кадры-и-режим-окна) · [Результаты 0.6.0 на M4 Pro](docs/stream_06_ru.md).
+Откройте PowerShell в `%LOCALAPPDATA%\Roadward\0.7.0` после первого запуска или в каталоге распакованного ZIP. Запустите `./Benchmark.ps1 -Mode Drive` для пятиминутной поездки. Режимы `Stream` и `Memory` проверяют десять миров и память за непрерывную получасовую поездку. [Замеры 0.7.0 и ограничения](docs/verification_07_ru.md#кадры-и-режим-окна) · [Результаты 0.6.0 на M4 Pro](docs/stream_06_ru.md).
 
 ## Структура
 
@@ -76,3 +78,13 @@ git lfs pull
 - `tools/` — воспроизводимая сборка и запуск тестов.
 
 Выборочный запуск выполняется командой `python3 tools/test_game.py --godot <путь> --suite stream_queue --suite item_inventory`. Без `--suite` запускается весь основной набор. Добавьте `--render`, чтобы проверить съёмку, просмотр фото и время кадра. Для сборки Windows выполните `python tools/build_windows.py --godot <путь>` с установленным шаблоном экспорта Windows соответствующей версии. Параметр `--output-dir dist/v070-local` позволяет хранить предварительную сборку отдельно. Проверить ZIP из каталога по умолчанию и получить контрольную сумму можно командой `python -X utf8 tools/verify_windows.py --godot <путь> --archive dist/Roadward-v0.7.0-Windows-x64.zip --tag v0.7.0`. [Проверка сети на двух ПК](docs/network_07_ru.md) · [Индивидуальный плейтест](docs/playtest_07_ru.md).
+
+## Сборка лаунчера
+
+В Windows x64 укажите проверенный ZIP, рядом с которым лежит его файл `.zip.sha256`. Лаунчер собирается системным компилятором .NET Framework и содержит весь архив. Для проверки первого запуска, повторного запуска и восстановления файлов используется отдельный временный профиль.
+
+```powershell
+$zip = "dist/Roadward-v0.7.0-Windows-x64.zip"
+python -X utf8 tools/build_launcher.py --archive $zip
+python -X utf8 tools/verify_launcher.py --archive $zip --launcher dist/Roadward-v0.7.0-Play.exe
+```

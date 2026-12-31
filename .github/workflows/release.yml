@@ -42,9 +42,17 @@ jobs:
           $editor = (Get-ChildItem "$env:RUNNER_TEMP/editor/*_console.exe").FullName
           python -X utf8 tools/verify_windows.py --godot "$editor" --archive "dist/$archive" --tag "$env:GITHUB_REF_NAME"
 
+      - name: Build and verify the one-click launcher from the checked ZIP
+        run: |
+          $archive = "dist/Roadward-$env:GITHUB_REF_NAME-Windows-x64.zip"
+          python -X utf8 tools/build_launcher.py --archive "$archive"
+          if ($LASTEXITCODE -ne 0) { throw 'Launcher build failed' }
+          python -X utf8 tools/verify_launcher.py --archive "$archive" --launcher "dist/Roadward-$env:GITHUB_REF_NAME-Play.exe"
+
       - name: Publish pre-release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $archive = "dist/Roadward-$env:GITHUB_REF_NAME-Windows-x64.zip"
-          gh release create "$env:GITHUB_REF_NAME" "$archive" "$archive.sha256" --repo "$env:GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false --title "Roadward v0.7.0 — Северный Фонарь" --notes-file "docs/release_0.7.0.md"
+          $launcher = "dist/Roadward-$env:GITHUB_REF_NAME-Play.exe"
+          gh release create "$env:GITHUB_REF_NAME" "$launcher" "$archive" "$archive.sha256" --repo "$env:GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false --title "Roadward v0.7.0 — Северный Фонарь" --notes-file "docs/release_0.7.0.md"
